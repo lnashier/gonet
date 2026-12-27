@@ -13,14 +13,14 @@ func getModel(name string) (*feedforward.Network, bool) {
 		name,
 		feedforward.Activation(fns.Sigmoid),
 		feedforward.ActivationDerivative(fns.SigmoidDerivative),
-		feedforward.LearningRate(0.01),
+		feedforward.LearningRate(0.1),
 	)
 	if nn == nil {
 		return feedforward.New(
 			feedforward.Shapes([]int{2, 4, 1}),
 			feedforward.Activation(fns.Sigmoid),
 			feedforward.ActivationDerivative(fns.SigmoidDerivative),
-			feedforward.LearningRate(0.01),
+			feedforward.LearningRate(0.1),
 		), false
 	}
 	return nn, true
@@ -51,7 +51,9 @@ func Build(ctx context.Context, args []string) {
 
 	// resuming training or not trained
 	if (len(args) > 0 && args[0] == "1") || !loaded {
-		help.Train(ctx, nn, 100000, inputs, targets)
+		if err := help.Train(ctx, nn, 100000, inputs, targets); err != nil {
+			fmt.Println("Training stopped:", err)
+		}
 		if err := help.Save("bin/xor", nn); err != nil {
 			panic(err)
 		}

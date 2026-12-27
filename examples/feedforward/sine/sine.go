@@ -51,7 +51,9 @@ func Build(ctx context.Context, args []string) {
 	// resuming training or not trained
 	if (len(args) > 0 && args[0] == "1") || !loaded {
 		inputs, targets := trainingData()
-		help.Train(ctx, nn, 10000, inputs, targets)
+		if err := help.Train(ctx, nn, 10000, inputs, targets); err != nil {
+			fmt.Println("Training stopped:", err)
+		}
 		if err := help.Save("bin/sine", nn); err != nil {
 			panic(err)
 		}

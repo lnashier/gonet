@@ -32,7 +32,9 @@ func Build(ctx context.Context) {
 		{1},
 	}
 
-	help.Train(ctx, nn, 1000000, inputs, targets)
+	if err := help.Train(ctx, nn, 1000000, inputs, targets); err != nil {
+		fmt.Println("Training stopped:", err)
+	}
 
 	for _, input := range inputs {
 		output := nn.Predict(input)

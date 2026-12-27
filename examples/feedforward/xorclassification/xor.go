@@ -104,7 +104,9 @@ func Build(ctx context.Context, args []string) {
 		fmt.Println("Testing on training-data before (re)training")
 		test(ctx, nn, inputs, labels)
 
-		help.Train(ctx, nn, 10000, inputs, targets, help.EchoStatsEvery(5*time.Second), help.LossFunc(fns.LogLoss))
+		if err := help.Train(ctx, nn, 10000, inputs, targets, help.EchoStatsEvery(5*time.Second), help.LossFunc(fns.LogLoss)); err != nil {
+			fmt.Println("Training stopped:", err)
+		}
 
 		if err := help.Save(name, nn); err != nil {
 			panic(err)

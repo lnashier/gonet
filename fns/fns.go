@@ -24,7 +24,11 @@ func ReLU(x float64) float64 {
 }
 
 func ReLUDerivative(x float64) float64 {
-	return ReLU(x)
+	// here x = ReLU(j), which is positive exactly when j is
+	if x > 0 {
+		return 1
+	}
+	return 0
 }
 
 func Tanh(x float64) float64 {
@@ -171,12 +175,20 @@ func MeanSquaredError(predictions, targets [][]float64) float64 {
 	return totalLoss / float64(len(predictions))
 }
 
+// logLoss is the cross-entropy of a single prediction. The prediction is kept
+// slightly away from 0 and 1, where the logarithm is infinite.
+func logLoss(prediction, target float64) float64 {
+	const eps = 1e-15
+	p := min(max(prediction, eps), 1-eps)
+	return -(target*math.Log(p) + (1-target)*math.Log(1-p))
+}
+
 func LogLoss(predictions, targets [][]float64) float64 {
 	totalLoss := 0.0
 	for i, prediction := range predictions {
 		target := targets[i]
 		for j := range prediction {
-			totalLoss += -((target[j] * math.Log(prediction[j])) + ((1 - target[j]) * math.Log(1-prediction[j])))
+			totalLoss += logLoss(prediction[j], target[j])
 		}
 	}
 	return totalLoss / float64(len(predictions))
@@ -186,7 +198,7 @@ func BinaryLogLoss(predictions, targets [][]float64) float64 {
 	totalLoss := 0.0
 	for i, prediction := range predictions {
 		target := targets[i]
-		totalLoss += -((target[0] * math.Log(prediction[0])) + ((1 - target[0]) * math.Log(1-prediction[0])))
+		totalLoss += logLoss(prediction[0], target[0])
 	}
 	return totalLoss / float64(len(predictions))
 }

@@ -1,7 +1,7 @@
 # Neural Networks
 
-[![GoDoc](https://pkg.go.dev/badge/github.com/lnashier/goarc)](https://pkg.go.dev/github.com/lnashier/gonet)
-[![Go Report Card](https://goreportcard.com/badge/github.com/lnashier/gonet)](https://goreportcard.com/report/github.com/lnashier/goarc)
+[![GoDoc](https://pkg.go.dev/badge/github.com/lnashier/gonet)](https://pkg.go.dev/github.com/lnashier/gonet)
+[![Go Report Card](https://goreportcard.com/badge/github.com/lnashier/gonet)](https://goreportcard.com/report/github.com/lnashier/gonet)
 
 ## Examples
 
@@ -15,7 +15,7 @@
 // Start by defining shapes of your data and construct the network.
 
 nn := feedforward.New(
-    // We want to model 3 variables XOR function, that's the first shape.
+    // We want to model 3 variables XOR function (1 when an odd number of inputs are 1), that's the first shape.
     // We want 4 nodes in first hidden layer, that's the second shape.
     // There will be 1 output (0 or 1), that's the third shape.
     feedforward.Shapes([]int{3, 4, 1}),
@@ -55,32 +55,34 @@ targets := [][]float64{
     {0},
     {1},
     {1},
-    {1},
-    {1},
-    {1},
+    {0},
     {1},
     {0},
+    {0},
+    {1},
 }
 
 // Train/fit the function
 
-help.Train(context.TODO(), nn, 100000, inputs, targets)
-// Epoch 0000, Loss: 0.214975
-// Epoch:(0) Inputs:(8) Duration:(72.166µs)
-// Epoch 10000, Loss: 0.004950
-// Epoch:(10000) Inputs:(8) Duration:(2.542µs)
-// Epoch 20000, Loss: 0.001701
-// Epoch:(20000) Inputs:(8) Duration:(2µs)
-// Epoch 30000, Loss: 0.001014
-// Epoch:(30000) Inputs:(8) Duration:(1.834µs)
+if err := help.Train(context.TODO(), nn, 100000, inputs, targets); err != nil {
+    // training was cancelled
+}
+// Epoch:(0) Inputs:(8) Duration:(7.459µs)
+// Epoch 0000, Loss: 0.250757
+// Epoch:(10000) Inputs:(8) Duration:(1.958µs)
+// Epoch 10000, Loss: 0.249982
+// Epoch:(20000) Inputs:(8) Duration:(1.958µs)
+// Epoch 20000, Loss: 0.249972
+// Epoch:(30000) Inputs:(8) Duration:(2.208µs)
+// Epoch 30000, Loss: 0.169305
 // ...
 // ...
 
 // Let's predict
 
-fmt.Println(nn.Predict([]float64{0, 0, 0})) // [0.02768982884099321]
-fmt.Println(nn.Predict([]float64{1, 1, 0})) // [0.9965961389721709]
-fmt.Println(nn.Predict([]float64{1, 1, 1})) // [0.012035375150277857]
+fmt.Println(nn.Predict([]float64{0, 0, 0})) // [0.004918131203404343]
+fmt.Println(nn.Predict([]float64{1, 1, 0})) // [0.01072492136604265]
+fmt.Println(nn.Predict([]float64{1, 1, 1})) // [0.9824508635898014]
 ```
 
 ### How to Save & Resume

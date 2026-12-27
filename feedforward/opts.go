@@ -37,6 +37,9 @@ func Activation(v func(float64) float64) NetworkOpt {
 	}
 }
 
+// ActivationDerivative sets the derivative of the activation function.
+// It is called with the activation's output, not its input: for sigmoid,
+// v(y) = y * (1 - y) where y = sigmoid(x).
 func ActivationDerivative(v func(float64) float64) NetworkOpt {
 	return func(s *networkOpts) {
 		s.activationDerivative = v

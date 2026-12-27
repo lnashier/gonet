@@ -8,7 +8,7 @@ import (
 	"github.com/lnashier/gonet/help"
 )
 
-// Build trains a 3 variable XOR function
+// Build trains a 3 variable XOR function: 1 when an odd number of inputs are 1
 func Build(ctx context.Context) {
 	// We want to model 3 variables XOR function
 	inputSize := 3
@@ -49,14 +49,16 @@ func Build(ctx context.Context) {
 		{0},
 		{1},
 		{1},
-		{1},
-		{1},
-		{1},
+		{0},
 		{1},
 		{0},
+		{0},
+		{1},
 	}
 
-	help.Train(ctx, nn, 100000, inputs, targets)
+	if err := help.Train(ctx, nn, 100000, inputs, targets); err != nil {
+		fmt.Println("Training stopped:", err)
+	}
 
 	for _, input := range inputs {
 		output := nn.Predict(input)
