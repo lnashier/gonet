@@ -57,9 +57,13 @@ func train(ctx context.Context, data splits, folder string, seeds int, decay flo
 		if err != nil {
 			return err
 		}
+		precision, err := gonet.AveragePrecision(labels(data.validation), scores)
+		if err != nil {
+			return err
+		}
 		fmt.Printf("Seed %d: %d epochs, best %d, %v, validation average precision %.4f\n", seed,
 			result.Epochs, result.BestEpoch, result.Duration.Round(time.Millisecond),
-			averagePrecision(scores, labels(data.validation)))
+			precision)
 		if err := nn.SaveFile(modelName(folder, seed)); err != nil {
 			return err
 		}
@@ -82,7 +86,10 @@ func test(data splits, folder string, seeds int) error {
 			return err
 		}
 		each := time.Since(start) / time.Duration(len(inputs))
-		precision := averagePrecision(scores, frauds)
+		precision, err := gonet.AveragePrecision(frauds, scores)
+		if err != nil {
+			return err
+		}
 		precisions = append(precisions, precision)
 		fmt.Printf("Seed %d: average precision %.4f, frauds in the top %d: %d of %d, %v per transaction\n",
 			seed, precision, topN, caught(scores, frauds, topN), countFrauds(data.test), each)

@@ -71,7 +71,8 @@ type Result struct {
 	Duration     time.Duration
 }
 
-// Fit trains the network on data. Calling it again continues from the current
+// Fit trains the network on data, using several CPU cores if that is faster. The
+// number of cores does not change the result. Calling it again continues from the current
 // weights. The network must not be used by anything else until Fit returns.
 //
 // With validation data, the network ends up with the weights of the epoch that
@@ -79,9 +80,9 @@ type Result struct {
 //
 // When ctx is done, Fit stops after the current batch and returns ctx.Err().
 // The network keeps the weights of the best epoch, or the current weights if
-// there is no validation data or no epoch was completed. If training diverges, it restores the
-// weights from before the call and returns ErrDiverged; a lower learning rate
-// usually helps.
+// there is no validation data or no epoch was completed. If training diverges,
+// it restores the weights from before the call and returns ErrDiverged; a lower
+// learning rate usually helps.
 func (nn *Network) Fit(ctx context.Context, data Dataset, cfg TrainConfig) (Result, error) {
 	start := time.Now()
 	if err := cfg.check(nn.output().activation); err != nil {
@@ -134,7 +135,7 @@ func (nn *Network) fit(ctx context.Context, data Dataset, cfg TrainConfig) (Resu
 		}
 		validationLoss := math.NaN()
 		if cfg.Validation != nil {
-			validationLoss = t.pass.averageLoss(*cfg.Validation, cfg.Loss)
+			validationLoss = t.validation.averageLoss(*cfg.Validation)
 		}
 		if !finite(trainLoss) || !nn.finite() || cfg.Validation != nil && !finite(validationLoss) {
 			return Result{Epochs: result.Epochs}, fmt.Errorf("gonet: %w in epoch %d", ErrDiverged, number)
@@ -165,29 +166,31 @@ func (nn *Network) fit(ctx context.Context, data Dataset, cfg TrainConfig) (Resu
 
 // trainer holds what is kept between the epochs of one call to Fit.
 type trainer struct {
-	data      Dataset
-	loss      Loss
-	batchSize int
-	order     []int      // the samples, in the order to visit them
-	rng       *rand.Rand // nil to keep the order
-	pass      *pass
-	grads     [][]float64
-	step      func(grads [][]float64)
+	data       Dataset
+	batchSize  int
+	order      []int      // the samples, in the order to visit them
+	rng        *rand.Rand // nil to keep the order
+	batch      *batch
+	validation *batch // nil without validation data
+	grads      [][]float64
+	step       func(grads [][]float64)
 }
 
 func newTrainer(nn *Network, data Dataset, cfg TrainConfig) *trainer {
 	params := nn.params()
 	t := &trainer{
 		data:      data,
-		loss:      cfg.Loss,
 		batchSize: cfg.BatchSize,
 		order:     make([]int, len(data.Inputs)),
-		pass:      newPass(nn),
 		grads:     zerosLike(params),
 		step:      cfg.Optimizer.start(params),
 	}
 	if t.batchSize == 0 {
 		t.batchSize = defaultBatchSize
+	}
+	t.batch = newBatch(nn, cfg.Loss, min(t.batchSize, len(t.order)))
+	if cfg.Validation != nil {
+		t.validation = newBatch(nn, cfg.Loss, len(cfg.Validation.Inputs))
 	}
 	for i := range t.order {
 		t.order[i] = i
@@ -222,10 +225,7 @@ func (t *trainer) epoch(ctx context.Context) (float64, error) {
 		for _, g := range t.grads {
 			clear(g)
 		}
-		for _, i := range batch {
-			total += t.pass.forward(t.data.Inputs[i], t.data.Targets[i], t.loss)
-			t.pass.backward(t.loss, 1/float64(len(batch)), t.grads)
-		}
+		total = t.batch.gradient(t.data, batch, t.grads, total)
 		if !finite(total) {
 			return total, nil
 		}

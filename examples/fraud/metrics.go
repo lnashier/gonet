@@ -15,22 +15,9 @@ func byScore(scores []float64) []int {
 	return order
 }
 
-// averagePrecision goes through the transactions from the highest score to the
-// lowest. Each time it finds frauds, it takes the share of frauds among
-// everything seen so far; the result is the average of that over all frauds.
-// It is 1 if all frauds come first, and about the share of frauds in the data
-// for random scores. Equal scores count as one step, as in scikit-learn. It
-// is 0 if there are no frauds.
-func averagePrecision(scores []float64, frauds []bool) float64 {
-	counts := make([]int, len(scores))
-	for i := range counts {
-		counts[i] = 1
-	}
-	return countedAveragePrecision(scores, frauds, byScore(scores), counts)
-}
-
-// countedAveragePrecision is averagePrecision for data in which transaction i
-// occurs counts[i] times. The order must be the result of byScore.
+// countedAveragePrecision is gonet.AveragePrecision for data in which
+// transaction i occurs counts[i] times. The order must be the result of byScore.
+// It is 0 if there are no frauds.
 func countedAveragePrecision(scores []float64, frauds []bool, order, counts []int) float64 {
 	sum, found, seen := 0.0, 0, 0
 	for start := 0; start < len(order); {

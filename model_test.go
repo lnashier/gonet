@@ -125,7 +125,7 @@ func TestLoadRejectsInvalidModel(t *testing.T) {
 		{"two models", ok, ok + ok, ""},
 		{"other format", `"gonet"`, `"other"`, `format is "other"`},
 		{"no version", `"version":1,`, ``, "unknown version 0"},
-		{"newer version", `"version":1,`, `"version":3,"extra":{},`, "version 3 is newer"},
+		{"newer version", `"version":1,`, `"version":4,"extra":{},`, "version 4 is newer"},
 		{"unknown field", `"inputs"`, `"extra":{},"inputs"`, "extra"},
 		{"no inputs", `"inputs":2,`, ``, "Inputs"},
 		{"no layers", `"layers":[`, `"layers":[],"x":[`, ""},
@@ -236,7 +236,7 @@ func TestFileErrors(t *testing.T) {
 // FuzzLoad checks that Load never panics, and that whatever it accepts can be
 // used and saved.
 func FuzzLoad(f *testing.F) {
-	for _, name := range []string{"testdata/model-v1.json", "testdata/model-v2.json"} {
+	for _, name := range []string{"testdata/model-v1.json", "testdata/model-v2.json", "testdata/model-v3.json"} {
 		model, err := os.ReadFile(name)
 		if err != nil {
 			f.Fatal(err)

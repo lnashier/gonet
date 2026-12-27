@@ -149,11 +149,7 @@ func testGradient(t *testing.T, hidden, output Activation, loss Loss, scaling, t
 
 	params := nn.params()
 	grads := zerosLike(params)
-	p := newPass(nn)
-	for i, input := range data.Inputs {
-		p.forward(input, data.Targets[i], loss)
-		p.backward(loss, 1/float64(len(data.Inputs)), grads)
-	}
+	newBatch(nn, loss, 2).gradient(data, []int{0, 1, 2}, grads, 0) // in two blocks
 
 	const h = 1e-6
 	evaluate := func() float64 {

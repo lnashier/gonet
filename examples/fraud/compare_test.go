@@ -6,6 +6,8 @@ import (
 	"path/filepath"
 	"slices"
 	"testing"
+
+	"github.com/lnashier/gonet"
 )
 
 func TestCountedAveragePrecision(t *testing.T) {
@@ -21,8 +23,11 @@ func TestCountedAveragePrecision(t *testing.T) {
 		}
 	}
 	got := countedAveragePrecision(scores, frauds, byScore(scores), counts)
-	if want := averagePrecision(repeatedScores, repeatedFrauds); math.Abs(got-want) > 1e-12 {
-		t.Errorf("got %v, want %v", got, want)
+	if want, err := gonet.AveragePrecision(repeatedFrauds, repeatedScores); err != nil || math.Abs(got-want) > 1e-12 {
+		t.Errorf("got %v, want %v, %v", got, want, err)
+	}
+	if got := countedAveragePrecision(scores, frauds, byScore(scores), []int{0, 1, 0, 0, 1}); got != 0 {
+		t.Errorf("without frauds: got %v, want 0", got)
 	}
 	// The highest score may be left out completely.
 	if got := countedAveragePrecision(scores, frauds, byScore(scores), []int{0, 0, 0, 1, 1}); got != 1 {

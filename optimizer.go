@@ -37,7 +37,9 @@ func (o SGD) start(params [][]float64) func([][]float64) {
 		return func(grads [][]float64) {
 			shrinkWeights(params, o.LearningRate*o.WeightDecay)
 			for i, p := range params {
-				addScaled(p, -o.LearningRate, grads[i])
+				parallel(len(p), len(p), func(from, to int) {
+					addScaled(p[from:to], -o.LearningRate, grads[i][from:to])
+				})
 			}
 		}
 	}
@@ -46,10 +48,12 @@ func (o SGD) start(params [][]float64) func([][]float64) {
 		shrinkWeights(params, o.LearningRate*o.WeightDecay)
 		for i, p := range params {
 			v := velocity[i]
-			for j, g := range grads[i] {
-				v[j] = o.Momentum*v[j] + g
-				p[j] -= o.LearningRate * v[j]
-			}
+			parallel(len(p), 2*len(p), func(from, to int) {
+				for j := from; j < to; j++ {
+					v[j] = o.Momentum*v[j] + grads[i][j]
+					p[j] -= o.LearningRate * v[j]
+				}
+			})
 		}
 	}
 }
@@ -115,12 +119,15 @@ func (o Adam) start(params [][]float64) func([][]float64) {
 		meanFix := 1 / (1 - math.Pow(o.Beta1, steps))
 		squareFix := 1 / (1 - math.Pow(o.Beta2, steps))
 		for i, p := range params {
-			m, s := mean[i], square[i]
-			for j, g := range grads[i] {
-				m[j] = o.Beta1*m[j] + (1-o.Beta1)*g
-				s[j] = o.Beta2*s[j] + (1-o.Beta2)*g*g
-				p[j] -= o.LearningRate * m[j] * meanFix / (math.Sqrt(s[j]*squareFix) + o.Epsilon)
-			}
+			// Square roots and divisions take as long as many multiplications.
+			parallel(len(p), 8*len(p), func(from, to int) {
+				p, m, s, grads := p[from:to], mean[i][from:to], square[i][from:to], grads[i][from:to]
+				for j, g := range grads {
+					m[j] = o.Beta1*m[j] + (1-o.Beta1)*g
+					s[j] = o.Beta2*s[j] + (1-o.Beta2)*g*g
+					p[j] -= o.LearningRate * m[j] * meanFix / (math.Sqrt(s[j]*squareFix) + o.Epsilon)
+				}
+			})
 		}
 	}
 }

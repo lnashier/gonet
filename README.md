@@ -76,6 +76,40 @@ When you predict large numbers, such as house prices, scale the targets too. Set
 `gonet.Standardize(training.Targets)` in the same way. `Predict` still returns prices, but losses are measured on the
 scaled values: 1 is as good as always predicting the average, and 0 is perfect.
 
+### Categories and missing values
+
+Real records also hold text, and some values are missing. An `Encoder` learns from the training data how to turn records
+into numbers, and is saved with the network:
+
+```go
+columns := []gonet.Column{
+	{Name: "amount", Type: gonet.Number},
+	{Name: "country", Type: gonet.Category},
+}
+records := []gonet.Record{
+	{"amount": 12.5, "country": "US"},
+	{"amount": nil, "country": "DE"}, // the amount is missing
+	// ...
+}
+encoder, err := gonet.NewEncoder(columns, records)
+if err != nil {
+	return err
+}
+inputs, err := encoder.EncodeAll(records) // for Dataset.Inputs
+if err != nil {
+	return err
+}
+nn, err := gonet.New(gonet.Config{Encoder: encoder, Layers: layers})
+// ... nn.Fit as above, then:
+output, err := nn.PredictRecord(gonet.Record{"amount": 80, "country": "FR"})
+```
+
+- A value is missing if it is `nil`, NaN, an empty string or not in the record.
+- Categories that were not in the training data are accepted and count as unknown. `MinCount` treats rare ones the same
+  way, which keeps the network small when a column has many.
+- The encoder also scales the numbers, so leave out `Scaling`.
+- A name that is not a column is an error, to catch typing mistakes.
+
 ### Choosing the output layer and loss
 
 | Task                            | Output activation | Loss                 | Targets                      |
@@ -106,6 +140,25 @@ The network ends up with the weights of the epoch that did best on `validation`.
 Another remedy is weight decay, which keeps the weights small: `gonet.Adam{WeightDecay: 0.1}`. It is off by default. Try
 0.01, 0.1 and 1, compare them on `validation`, and scale the inputs first.
 
+## Measure
+
+The loss says little about how useful a network is. These functions compare predictions with the truth, on data that was
+not used for training:
+
+| Question                                            | Use                                                         |
+|-----------------------------------------------------|-------------------------------------------------------------|
+| How well do the scores put yes before no?           | `AveragePrecision` if yes is rare, such as fraud; `ROCAUC`  |
+| How good are yes/no decisions at a threshold?       | `NewBinaryConfusion`, then `Precision(1)` and `Recall(1)`   |
+| Which classes are mixed up?                         | `NewConfusion`, with `Argmax` for the predicted class       |
+
+```go
+confusion, err := gonet.NewBinaryConfusion(isFraud, scores, 0.5)
+if err != nil {
+	return err
+}
+log.Printf("precision %.2f, recall %.2f", confusion.Precision(1), confusion.Recall(1))
+```
+
 ## Save and load
 
 ```go
@@ -119,12 +172,17 @@ nn, err := gonet.LoadFile("models/xor.json")
 The file holds everything needed to predict or to continue training with `Fit`. `Save` and `Load` do the same with an
 `io.Writer` and an `io.Reader`.
 
+To run a network in another language, write it with `nn.ExportONNX(w)`. The ONNX model includes `Scaling` but not an
+`Encoder`, and rounds numbers to 32 bits.
+
 ## Use in a service
 
 - **Goroutines:** any number of them can call `Predict` and `PredictBatch` on one network at the same time. Nothing else
   may use a network while `Fit` runs on it. To retrain while serving, train `nn.Clone()` and then switch to it.
 - **Errors:** wrong sizes, NaN and similar problems are returned as errors: `ErrConfig`, `ErrShape`, `ErrValue`,
   `ErrModel` and `ErrDiverged`, to be checked with `errors.Is`.
+- **CPU:** `Fit`, `Evaluate` and `PredictBatch` use several cores when there is enough work, up to `GOMAXPROCS`. The
+  number of cores does not change the results. `Predict` uses one core.
 - **Output:** the library prints nothing.
 
 ## Examples
@@ -137,10 +195,3 @@ The file holds everything needed to predict or to continue training with `Fit`. 
 
 v0.2 replaces the packages `feedforward`, `fns`, `help` and `stats`. See
 [what replaces what](docs/v0.2-design.md#moving-from-v01). Models saved by v0.1 cannot be loaded and need retraining.
-
-## Planned
-
-- [ ] Encoding of categories and missing values, saved with the model
-- [ ] Accuracy and AUC metrics
-- [ ] Faster batch prediction
-- [ ] ONNX export

@@ -20,12 +20,16 @@ type Layer struct {
 
 // Config describes a network.
 type Config struct {
-	Inputs int     // values in one input
+	Inputs int     // values in one input; can be left out with an Encoder
 	Layers []Layer // hidden layers, then the output layer
 	Seed   uint64  // for the starting weights; 0 picks a random seed
 
 	// Scaling is applied to every input. It is optional; see Standardize.
 	Scaling Scaling
+	// Encoder is saved with the network, so that PredictRecord can take records.
+	// It is optional, and cannot be combined with Scaling, because it already
+	// scales the inputs. Fit and Predict take inputs that it has encoded.
+	Encoder *Encoder
 	// TargetScaling is applied to every target when training, and undone by
 	// Predict, so that both use the original units. Losses are measured on the
 	// scaled values. It is optional and requires a Linear output layer.
@@ -33,6 +37,17 @@ type Config struct {
 }
 
 func (cfg Config) validate() error {
+	if cfg.Encoder != nil {
+		if cfg.Encoder.size == 0 {
+			return fmt.Errorf("gonet: %w: Encoder is empty; make it with NewEncoder", ErrConfig)
+		}
+		if cfg.Inputs != cfg.Encoder.size {
+			return fmt.Errorf("gonet: %w: Inputs is %d, but Encoder gives %d values", ErrConfig, cfg.Inputs, cfg.Encoder.size)
+		}
+		if !cfg.Scaling.isZero() {
+			return fmt.Errorf("gonet: %w: Scaling cannot be combined with Encoder", ErrConfig)
+		}
+	}
 	if cfg.Inputs <= 0 {
 		return fmt.Errorf("gonet: %w: Inputs is %d, must be positive", ErrConfig, cfg.Inputs)
 	}
@@ -77,6 +92,7 @@ type Network struct {
 	layers []layer
 
 	// These never change, so clones share them.
+	encoder       *Encoder // nil without one
 	scaling       Scaling
 	targetScaling Scaling
 }
@@ -89,6 +105,9 @@ type layer struct {
 
 // New creates a network with random starting weights.
 func New(cfg Config) (*Network, error) {
+	if cfg.Encoder != nil && cfg.Inputs == 0 {
+		cfg.Inputs = cfg.Encoder.size
+	}
 	if err := cfg.validate(); err != nil {
 		return nil, err
 	}
@@ -102,6 +121,7 @@ func New(cfg Config) (*Network, error) {
 	nn := &Network{
 		inputs:        cfg.Inputs,
 		layers:        make([]layer, len(cfg.Layers)),
+		encoder:       cfg.Encoder,
 		scaling:       cfg.Scaling.clone(),
 		targetScaling: cfg.TargetScaling.clone(),
 	}
@@ -143,21 +163,46 @@ func (nn *Network) Predict(input []float64) ([]float64, error) {
 	return output, nil
 }
 
-// PredictBatch returns the network's output for each input. If any input is
-// invalid it returns an error and no outputs.
+// PredictRecord encodes a record with the network's Encoder and returns the
+// network's output for it. It returns ErrConfig if the network has no Encoder.
+func (nn *Network) PredictRecord(r Record) ([]float64, error) {
+	if nn.encoder == nil {
+		return nil, fmt.Errorf("gonet: %w: the network has no Encoder", ErrConfig)
+	}
+	input, err := nn.encoder.encode(r)
+	if err != nil {
+		return nil, fmt.Errorf("gonet: %w", err)
+	}
+	return nn.Predict(input)
+}
+
+// Encoder returns the network's encoder, or nil if it has none. It is needed to
+// train a loaded network on more records.
+func (nn *Network) Encoder() *Encoder { return nn.encoder }
+
+// PredictBatch returns the network's output for each input, using several CPU
+// cores if that is faster. If any input is invalid it returns an error and no
+// outputs.
 func (nn *Network) PredictBatch(inputs [][]float64) ([][]float64, error) {
 	for i, input := range inputs {
 		if err := nn.checkInput(input); err != nil {
 			return nil, fmt.Errorf("gonet: input %d: %w", i, err)
 		}
 	}
-	outputs := make([][]float64, len(inputs))
-	for i, input := range inputs {
-		output, err := nn.predict(input)
+	outputs, errs := make([][]float64, len(inputs)), make([]error, len(inputs))
+	weights := 0
+	for _, l := range nn.layers {
+		weights += len(l.weights)
+	}
+	parallel(len(inputs), len(inputs)*weights, func(from, to int) {
+		for i := from; i < to; i++ {
+			outputs[i], errs[i] = nn.predict(inputs[i])
+		}
+	})
+	for i, err := range errs {
 		if err != nil {
 			return nil, fmt.Errorf("gonet: input %d: %w", i, err)
 		}
-		outputs[i] = output
 	}
 	return outputs, nil
 }
@@ -211,8 +256,13 @@ func (l *layer) forward(output, input []float64) {
 // sum writes each node's weighted sum of input, before activation, to sums.
 func (l *layer) sum(sums, input []float64) {
 	n := len(input)
-	for i, bias := range l.biases {
-		sums[i] = bias + dot(l.weights[i*n:(i+1)*n], input)
+	i := 0
+	for ; i+1 < len(l.biases); i += 2 {
+		a, b := dot2(l.weights[i*n:(i+1)*n], l.weights[(i+1)*n:(i+2)*n], input)
+		sums[i], sums[i+1] = l.biases[i]+a, l.biases[i+1]+b
+	}
+	if i < len(l.biases) {
+		sums[i] = l.biases[i] + dot(l.weights[i*n:], input)
 	}
 }
 
@@ -231,4 +281,28 @@ func dot(a, b []float64) float64 {
 		s0 += a[i] * b[i]
 	}
 	return s0 + s1 + s2 + s3
+}
+
+// dot2 returns dot(a, x) and dot(b, x), with exactly the same results. Doing
+// both at once keeps more of the CPU busy.
+func dot2(a, b, x []float64) (float64, float64) {
+	var s0, s1, s2, s3, t0, t1, t2, t3 float64
+	a, b = a[:len(x)], b[:len(x)]
+	for len(x) >= 4 && len(a) >= 4 && len(b) >= 4 {
+		x0, x1, x2, x3 := x[0], x[1], x[2], x[3]
+		s0 += a[0] * x0
+		s1 += a[1] * x1
+		s2 += a[2] * x2
+		s3 += a[3] * x3
+		t0 += b[0] * x0
+		t1 += b[1] * x1
+		t2 += b[2] * x2
+		t3 += b[3] * x3
+		a, b, x = a[4:], b[4:], x[4:]
+	}
+	for i, v := range x {
+		s0 += a[i] * v
+		t0 += b[i] * v
+	}
+	return s0 + s1 + s2 + s3, t0 + t1 + t2 + t3
 }

@@ -46,8 +46,8 @@ func TestTrainAndTest(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if got := averagePrecision(scores, labels(s.test)); got < 0.95 {
-		t.Errorf("average precision = %v, want at least 0.95", got)
+	if got, err := gonet.AveragePrecision(labels(s.test), scores); err != nil || got < 0.95 {
+		t.Errorf("average precision = %v, %v, want at least 0.95", got, err)
 	}
 }
 

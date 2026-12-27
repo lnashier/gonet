@@ -105,23 +105,28 @@ func compare(data splits, folder string, seeds int) error {
 	}
 
 	fmt.Printf("\n%-24s %4s %18s %16s %18s\n", "", "runs", "average precision", "lowest-highest", fmt.Sprintf("frauds in top %d", topN))
+	var means []float64
 	for _, m := range models {
 		var precisions []float64
 		found := 0
 		for _, scores := range m.scores {
-			precisions = append(precisions, averagePrecision(scores, frauds))
+			precision, err := gonet.AveragePrecision(frauds, scores)
+			if err != nil {
+				return err
+			}
+			precisions = append(precisions, precision)
 			found += caught(scores, frauds, topN)
 		}
+		means = append(means, mean(precisions))
 		fmt.Printf("%-24s %4d %18.3f %16s %18.1f\n", m.name, len(m.scores), mean(precisions),
 			fmt.Sprintf("%.3f-%.3f", slices.Min(precisions), slices.Max(precisions)),
 			float64(found)/float64(len(m.scores)))
 	}
 
 	fmt.Println("\nDifference in average precision, with a 95% interval:")
-	for _, m := range models[1:] {
+	for i, m := range models[1:] {
 		low, high := differenceInterval(models[0].scores, m.scores, frauds, 2000)
-		difference := meanPrecision(models[0].scores, frauds) - meanPrecision(m.scores, frauds)
-		fmt.Printf("gonet minus %-24s %+.3f (%+.3f to %+.3f)\n", m.name, difference, low, high)
+		fmt.Printf("gonet minus %-24s %+.3f (%+.3f to %+.3f)\n", m.name, means[0]-means[i+1], low, high)
 	}
 	return nil
 }
@@ -132,14 +137,6 @@ func mean(values []float64) float64 {
 		sum += v
 	}
 	return sum / float64(len(values))
-}
-
-func meanPrecision(runs [][]float64, frauds []bool) float64 {
-	var precisions []float64
-	for _, scores := range runs {
-		precisions = append(precisions, averagePrecision(scores, frauds))
-	}
-	return mean(precisions)
 }
 
 // differenceInterval estimates how much the difference in average precision

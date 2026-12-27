@@ -244,6 +244,26 @@ func TestDot(t *testing.T) {
 		if got := dot(a, b); math.Abs(got-want) > 1e-12 {
 			t.Errorf("length %d: dot = %v, want %v", n, got, want)
 		}
+		c := make([]float64, n)
+		for i := range c {
+			c[i] = rand.Float64()
+		}
+		if x, y := dot2(a, c, b); x != dot(a, b) || y != dot(c, b) {
+			t.Errorf("length %d: dot2 = %v, %v, want %v, %v", n, x, y, dot(a, b), dot(c, b))
+		}
+	}
+}
+
+func BenchmarkPredictBatch(b *testing.B) {
+	nn := mustNew(b, Config{Inputs: 784, Layers: []Layer{{128, Sigmoid}, {10, Sigmoid}}, Seed: 1})
+	inputs := make([][]float64, 1000)
+	for i := range inputs {
+		inputs[i] = make([]float64, 784)
+	}
+	for range b.N {
+		if _, err := nn.PredictBatch(inputs); err != nil {
+			b.Fatal(err)
+		}
 	}
 }
 

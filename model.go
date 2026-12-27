@@ -14,19 +14,31 @@ import (
 
 const (
 	modelFormat  = "gonet"
-	modelVersion = 2 // the newest that Load can read
+	modelVersion = 3 // the newest that Load can read
 )
 
-// modelFile is the content of a model file. Version 2 added scaling, and is
-// used only for networks that have it, so that older versions of this package
-// can read the others. A change that they would misread needs a new version.
+// modelFile is the content of a model file. Version 2 added scaling and version
+// 3 added the encoder. A file has the oldest version that covers its content, so
+// that older versions of this package can read it if possible. A change that they would misread needs a new version.
 type modelFile struct {
 	Format        string        `json:"format"`
 	Version       int           `json:"version"`
 	Inputs        int           `json:"inputs"`
+	Encoder       []modelColumn `json:"encoder,omitempty"`
 	Scaling       *modelScaling `json:"scaling,omitempty"`
 	TargetScaling *modelScaling `json:"target_scaling,omitempty"`
 	Layers        []modelLayer  `json:"layers"`
+}
+
+// modelColumn is a column of the encoder. Offset and Scale are for numbers,
+// and Categories is for categories.
+type modelColumn struct {
+	Name       string     `json:"name"`
+	Type       ColumnType `json:"type"`
+	Missing    bool       `json:"missing"`
+	Offset     *float64   `json:"offset,omitempty"`
+	Scale      *float64   `json:"scale,omitempty"`
+	Categories []string   `json:"categories,omitempty"`
 }
 
 type modelScaling struct {
@@ -62,6 +74,48 @@ func (m *modelScaling) scaling() (Scaling, error) {
 	return s, nil
 }
 
+func newModelColumns(e *Encoder) []modelColumn {
+	if e == nil {
+		return nil
+	}
+	columns := make([]modelColumn, len(e.columns))
+	for i, c := range e.columns {
+		columns[i] = modelColumn{Name: c.name, Type: c.kind, Missing: c.missing, Categories: c.categories}
+		if c.kind == Number {
+			columns[i].Offset, columns[i].Scale = &c.offset, &c.scale
+		}
+	}
+	return columns
+}
+
+// modelEncoder is the reverse of newModelColumns.
+func modelEncoder(columns []modelColumn) (*Encoder, error) {
+	encoded := make([]encodedColumn, len(columns))
+	for i, m := range columns {
+		c := encodedColumn{name: m.Name, kind: m.Type, missing: m.Missing, categories: m.Categories}
+		isNumber := m.Type == Number
+		if (m.Offset != nil) != isNumber || (m.Scale != nil) != isNumber || isNumber && m.Categories != nil {
+			return nil, fmt.Errorf("column %q does not have the fields of type %q", m.Name, m.Type)
+		}
+		if isNumber {
+			c.offset, c.scale = *m.Offset, *m.Scale
+		}
+		encoded[i] = c
+	}
+	return encoderOf(encoded)
+}
+
+// oldestVersion returns the version of the file format that m needs.
+func (m *modelFile) oldestVersion() int {
+	switch {
+	case m.Encoder != nil:
+		return 3
+	case m.Scaling != nil || m.TargetScaling != nil:
+		return 2
+	}
+	return 1
+}
+
 // numbers is a list of numbers that rejects null, which JSON encoders in other
 // languages write for NaN and encoding/json reads as 0.
 type numbers []float64
@@ -77,14 +131,12 @@ func (n *numbers) UnmarshalJSON(data []byte) error {
 func (nn *Network) Save(w io.Writer) error {
 	m := modelFile{
 		Format:        modelFormat,
-		Version:       1,
 		Inputs:        nn.inputs,
+		Encoder:       newModelColumns(nn.encoder),
 		Scaling:       newModelScaling(nn.scaling),
 		TargetScaling: newModelScaling(nn.targetScaling),
 	}
-	if m.Scaling != nil || m.TargetScaling != nil {
-		m.Version = 2
-	}
+	m.Version = m.oldestVersion()
 	for _, l := range nn.layers {
 		m.Layers = append(m.Layers, modelLayer{
 			Size:       len(l.biases),
@@ -139,11 +191,16 @@ func parseModel(data []byte) (*Network, error) {
 		return nil, err
 	}
 
-	if hasScaling := m.Scaling != nil || m.TargetScaling != nil; hasScaling != (m.Version >= 2) {
-		return nil, fmt.Errorf("version %d with scaling: %t", m.Version, hasScaling)
+	if want := m.oldestVersion(); m.Version != want {
+		return nil, fmt.Errorf("version is %d, but the content is of version %d", m.Version, want)
 	}
 	cfg := Config{Inputs: m.Inputs}
 	var err error
+	if m.Encoder != nil {
+		if cfg.Encoder, err = modelEncoder(m.Encoder); err != nil {
+			return nil, err
+		}
+	}
 	if cfg.Scaling, err = m.Scaling.scaling(); err != nil {
 		return nil, err
 	}
@@ -157,7 +214,7 @@ func parseModel(data []byte) (*Network, error) {
 		return nil, err
 	}
 
-	nn := &Network{inputs: m.Inputs, scaling: cfg.Scaling, targetScaling: cfg.TargetScaling}
+	nn := &Network{inputs: m.Inputs, encoder: cfg.Encoder, scaling: cfg.Scaling, targetScaling: cfg.TargetScaling}
 	inputs := m.Inputs
 	for i, l := range m.Layers {
 		if want := l.Size * inputs; len(l.Weights) != want {

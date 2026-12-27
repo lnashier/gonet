@@ -40,12 +40,12 @@ first. scikit-learn's network has a similar option, which was not used here.
 
 |                                | Training | Scoring one transaction |
 |--------------------------------|----------|-------------------------|
-| gonet                          | 6 s      | 0.8 µs                  |
+| gonet                          | 2 s      | 0.6 µs                  |
 | scikit-learn network           | 2 s      | 85 µs                   |
 | scikit-learn logistic regression | 0.1 s  | 85 µs                   |
 | scikit-learn gradient boosting | 2 s      | 5,000 µs                |
 
-gonet trains more slowly, and on one CPU core only. It scores single transactions much faster, because each call to
+gonet trains on several CPU cores; with one it takes 5 s. It scores single transactions much faster, because each call to
 scikit-learn has a fixed cost. When scoring many at once, scikit-learn spreads that cost and the gap is far smaller.
 
 ## Run it
@@ -62,14 +62,14 @@ cd examples/fraud
    curl -L -o bin/creditcard.arff https://openml.org/data/v1/download/1673544/creditcard.arff
    ```
 
-2. Train ten networks, which takes about a minute, and measure them on the test data:
+2. Train ten networks, which takes about half a minute, and measure them on the test data:
 
    ```shell
    go run . train -seeds 10
    go run . test -seeds 10
    ```
 
-   Add `-decay 1` to `train` for the networks with weight decay. That takes two to three minutes.
+   Add `-decay 1` to `train` for the networks with weight decay. That takes about a minute.
 
 3. Serve the first one:
 
@@ -106,8 +106,8 @@ change `-address`.
 ## Limits
 
 - The data covers two days in 2013, so it says nothing about how fraud changes.
-- Its columns were anonymized by the authors. Real projects start with categories and missing values, which gonet does
-  not handle yet.
+- Its columns were anonymized by the authors. Real projects start with categories and missing values; see
+  [how gonet handles them](../../README.md#categories-and-missing-values).
 - gonet's small gap to scikit-learn's network comes from the random starting weights. With the same kind of starting
   weights, both did equally well on the validation data.
 
