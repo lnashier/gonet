@@ -18,7 +18,7 @@ func modelName(folder string, seed int) string {
 
 // train trains one network per seed and saves them in folder. It does not
 // look at the test data.
-func train(ctx context.Context, data splits, folder string, seeds int) error {
+func train(ctx context.Context, data splits, folder string, seeds int, decay float64) error {
 	training, validation := dataset(data.training), dataset(data.validation)
 	scaling, err := gonet.Standardize(training.Inputs)
 	if err != nil {
@@ -43,7 +43,7 @@ func train(ctx context.Context, data splits, folder string, seeds int) error {
 		// were small.
 		result, err := nn.Fit(ctx, training, gonet.TrainConfig{
 			Loss:       gonet.BinaryCrossEntropy,
-			Optimizer:  gonet.Adam{LearningRate: 0.003},
+			Optimizer:  gonet.Adam{LearningRate: 0.003, WeightDecay: decay},
 			Epochs:     100,
 			BatchSize:  1024,
 			Seed:       uint64(seed),

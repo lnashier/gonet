@@ -103,6 +103,9 @@ result, err := nn.Fit(ctx, training, gonet.TrainConfig{
 
 The network ends up with the weights of the epoch that did best on `validation`. Cancelling `ctx` also stops training.
 
+Another remedy is weight decay, which keeps the weights small: `gonet.Adam{WeightDecay: 0.1}`. It is off by default. Try
+0.01, 0.1 and 1, compare them on `validation`, and scale the inputs first.
+
 ## Save and load
 
 ```go
@@ -126,7 +129,9 @@ The file holds everything needed to predict or to continue training with `Fit`. 
 
 ## Examples
 
-[OR, XOR, sine and handwritten digits](examples/feedforward/README.md)
+- [Fraud scoring](examples/fraud/README.md): trains on 170,000 real transactions, compares the results with scikit-learn,
+  and serves the model over HTTP.
+- [OR, XOR, sine and handwritten digits](examples/feedforward/README.md)
 
 ## Moving from v0.1
 

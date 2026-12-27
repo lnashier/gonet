@@ -1,6 +1,6 @@
 # Fraud scoring example: plan
 
-Status: approved
+Status: implemented; see [the results](../examples/fraud/README.md)
 
 ## Goal
 

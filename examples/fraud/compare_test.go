@@ -78,7 +78,7 @@ func TestExport(t *testing.T) {
 
 func TestCompareNeedsScores(t *testing.T) {
 	data, folder := madeUp(), t.TempDir()
-	if err := train(t.Context(), data, folder, 1); err != nil {
+	if err := train(t.Context(), data, folder, 1, 0); err != nil {
 		t.Fatal(err)
 	}
 	if err := compare(data, folder, 1); err == nil {

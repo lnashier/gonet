@@ -28,7 +28,7 @@ func madeUp() splits {
 
 func TestTrainAndTest(t *testing.T) {
 	s, folder := madeUp(), t.TempDir()
-	if err := train(t.Context(), s, folder, 2); err != nil {
+	if err := train(t.Context(), s, folder, 2, 0.1); err != nil {
 		t.Fatal(err)
 	}
 	if err := test(s, folder, 2); err != nil {
@@ -54,6 +54,7 @@ func TestTrainAndTest(t *testing.T) {
 func TestRunRejectsInvalidCommands(t *testing.T) {
 	for _, args := range [][]string{
 		nil, {"dance"}, {"train", "-seeds", "0"}, {"train", "-data", "missing.arff"}, {"test", "-unknown"},
+		{"serve", "-model", "missing.json", "-address", "localhost:0"}, {"serve", "-address", "nowhere"},
 	} {
 		if err := run(t.Context(), args); err == nil {
 			t.Errorf("run(%q) succeeded, want an error", args)

@@ -1,0 +1,130 @@
+# Fraud scoring example
+
+Trains networks to recognize fraudulent credit card transactions, compares them with scikit-learn, and serves one over
+HTTP.
+
+## Results
+
+Average precision says how well a model puts frauds ahead of normal transactions: 1 is perfect, and random scores get
+about 0.001 here. The test data is the newest 20%: 56,746 transactions with 74 frauds.
+
+| Model                          | Runs | Average precision | Lowest–highest | Frauds in top 100 |
+|--------------------------------|------|-------------------|----------------|-------------------|
+| scikit-learn network           | 10   | 0.812             | 0.782–0.822    | 60.3              |
+| **gonet**                      | 10   | 0.804             | 0.797–0.815    | 60.0              |
+| scikit-learn gradient boosting | 1    | 0.786             | 0.786          | 58                |
+| scikit-learn logistic regression | 1  | 0.781             | 0.781          | 58                |
+
+**The models are too close to rank.** With only 74 frauds, a few more or fewer make a difference. These are the
+differences with 95% intervals, all of which include 0:
+
+| gonet minus                      | Difference | 95% interval     |
+|----------------------------------|------------|------------------|
+| scikit-learn network             | −0.008     | −0.024 to +0.004 |
+| scikit-learn gradient boosting   | +0.018     | −0.011 to +0.050 |
+| scikit-learn logistic regression | +0.023     | −0.010 to +0.064 |
+
+**Weight decay** made no difference on the test data, although it looked good before. We added it to gonet after the
+results above, and chose the value 1 on validation data from 0, 0.3, 1, 2, 4 and 10:
+
+| gonet, 10 runs                 | Validation data | Test data | Lowest–highest on test data |
+|--------------------------------|-----------------|-----------|-----------------------------|
+| without weight decay (above)   | 0.750           | 0.804     | 0.797–0.815                 |
+| with weight decay 1            | 0.781           | 0.800     | 0.778–0.811                 |
+
+This is why the test data is kept apart: with only 57 frauds in the validation data, a setting can fit those well and
+do no better on new ones. The second row used the test data for a second time, so it is slightly less reliable than the
+first. scikit-learn's network has a similar option, which was not used here.
+
+**Speed,** on an Apple M1 Max:
+
+|                                | Training | Scoring one transaction |
+|--------------------------------|----------|-------------------------|
+| gonet                          | 6 s      | 0.8 µs                  |
+| scikit-learn network           | 2 s      | 85 µs                   |
+| scikit-learn logistic regression | 0.1 s  | 85 µs                   |
+| scikit-learn gradient boosting | 2 s      | 5,000 µs                |
+
+gonet trains more slowly, and on one CPU core only. It scores single transactions much faster, because each call to
+scikit-learn has a fixed cost. When scoring many at once, scikit-learn spreads that cost and the gap is far smaller.
+
+## Run it
+
+```shell
+cd examples/fraud
+```
+
+1. Download the [credit card dataset](https://www.openml.org/d/1597) (151 MB). It is not part of this repository, and
+   git ignores the `bin` folder. The example checks that the file is the right one.
+
+   ```shell
+   mkdir -p bin
+   curl -L -o bin/creditcard.arff https://openml.org/data/v1/download/1673544/creditcard.arff
+   ```
+
+2. Train ten networks, which takes about a minute, and measure them on the test data:
+
+   ```shell
+   go run . train -seeds 10
+   go run . test -seeds 10
+   ```
+
+   Add `-decay 1` to `train` for the networks with weight decay. That takes two to three minutes.
+
+3. Serve the first one:
+
+   ```shell
+   go run . serve
+   ```
+
+## Score a transaction
+
+Send the amount and the dataset's columns `V1` to `V28`. This made-up transaction looks like fraud:
+
+```shell
+curl localhost:8080/score -d '{"amount": 1, "v": [-3,3,-6,5,-2,-1.5,-4,1,-3,-6,4,-7,0,-8,0,-5,-8,-3,1,0.5,0.7,0,0,0,0,0,0.8,0.3]}'
+```
+
+```json
+{"fraud_probability":0.9284239262993905}
+```
+
+Invalid requests get status 400 and a reason, such as `v has 3 numbers, want 28`.
+
+The service is in [serve.go](serve.go). It uses one network for all requests at the same time, and gets the scaling of
+the inputs from the model file. It has no authentication or encryption, so it only listens on this computer unless you
+change `-address`.
+
+## How it works
+
+- **Split by time.** The oldest 60% is for training, the next 20% for validation, and the newest 20% for testing, as in
+  real use. A random split mixes the future into the training data, so its results cannot be compared with these.
+- **Duplicates.** 1,081 rows that are exact copies are removed first.
+- **Inputs.** The logarithm of the amount, and `V1` to `V28`, all standardized. The time is not used.
+- **Settings** were chosen on the validation data only, for all models.
+
+## Limits
+
+- The data covers two days in 2013, so it says nothing about how fraud changes.
+- Its columns were anonymized by the authors. Real projects start with categories and missing values, which gonet does
+  not handle yet.
+- gonet's small gap to scikit-learn's network comes from the random starting weights. With the same kind of starting
+  weights, both did equally well on the validation data.
+
+## Repeat the comparison
+
+This needs Python. It takes about three minutes.
+
+```shell
+go run . export
+python3 -m venv bin/venv
+bin/venv/bin/pip install -r requirements.txt
+bin/venv/bin/python compare.py
+go run . compare -seeds 10
+rm -r bin/venv
+```
+
+## Source of the data
+
+Andrea Dal Pozzolo, Olivier Caelen, Reid A. Johnson and Gianluca Bontempi. Calibrating Probability with Undersampling
+for Unbalanced Classification. In Symposium on Computational Intelligence and Data Mining (CIDM), IEEE, 2015.

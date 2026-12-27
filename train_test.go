@@ -61,6 +61,56 @@ func TestOptimizers(t *testing.T) {
 	}
 }
 
+func TestWeightDecay(t *testing.T) {
+	// Each step first takes 0.1 * 0.5 = 5% off the weight, and nothing off the
+	// bias. Both have gradients 1 and 3, as in TestOptimizers.
+	adamSecond := 0.1 * (0.39 / 0.19) / math.Sqrt(0.009999/0.001999)
+	tests := []struct {
+		name      string
+		optimizer Optimizer
+		step1     float64 // without weight decay
+		step2     float64
+	}{
+		{"sgd", SGD{LearningRate: 0.1, WeightDecay: 0.5}, 0.1, 0.3},
+		{"momentum", SGD{LearningRate: 0.1, Momentum: 0.5, WeightDecay: 0.5}, 0.1, 0.35},
+		{"adam", Adam{LearningRate: 0.1, Epsilon: 1e-300, WeightDecay: 0.5}, 0.1, adamSecond},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			// Two layers, to check that both are treated the same.
+			params := [][]float64{{2}, {1}, {2}, {1}}
+			step := tt.optimizer.start(params)
+			for _, g := range []float64{1, 3} {
+				step([][]float64{{g}, {g}, {g}, {g}})
+			}
+			weight := (2*0.95-tt.step1)*0.95 - tt.step2
+			bias := 1 - tt.step1 - tt.step2
+			if got, want := slices.Concat(params...), []float64{weight, bias, weight, bias}; !near(got, want) {
+				t.Errorf("weights and biases = %v, want %v", got, want)
+			}
+		})
+	}
+}
+
+func TestWeightDecayMakesWeightsSmaller(t *testing.T) {
+	size := func(decay float64) float64 {
+		nn := mustNew(t, Config{Inputs: 2, Layers: []Layer{{8, Tanh}, {1, Sigmoid}}, Seed: 1})
+		fit(t, nn, xor, TrainConfig{
+			Loss: BinaryCrossEntropy, Optimizer: Adam{LearningRate: 0.05, WeightDecay: decay}, Epochs: 300, Seed: 1,
+		})
+		sum := 0.0
+		for _, l := range nn.layers {
+			for _, w := range l.weights {
+				sum += w * w
+			}
+		}
+		return sum
+	}
+	if with, without := size(0.5), size(0); with > without/2 {
+		t.Errorf("sum of squared weights is %v with weight decay and %v without, want less than half", with, without)
+	}
+}
+
 func TestFitBinary(t *testing.T) {
 	for seed := uint64(1); seed <= 5; seed++ {
 		nn := mustNew(t, Config{Inputs: 2, Layers: []Layer{{8, Tanh}, {1, Sigmoid}}, Seed: seed})
@@ -265,6 +315,11 @@ func TestFitRejectsInvalidConfig(t *testing.T) {
 		"negative beta2":     func(c *TrainConfig) { c.Optimizer = Adam{Beta2: -0.5} },
 		"negative patience":  func(c *TrainConfig) { c.Patience = -1; c.Validation = &xor },
 		"lone patience":      func(c *TrainConfig) { c.Patience = 3 },
+		"negative decay":     func(c *TrainConfig) { c.Optimizer = Adam{WeightDecay: -1} },
+		"infinite decay":     func(c *TrainConfig) { c.Optimizer = Adam{WeightDecay: math.Inf(1)} },
+		"NaN decay":          func(c *TrainConfig) { c.Optimizer = SGD{LearningRate: 1, WeightDecay: math.NaN()} },
+		"decay too large":    func(c *TrainConfig) { c.Optimizer = SGD{LearningRate: 0.5, WeightDecay: 2} },
+		"adam decay default": func(c *TrainConfig) { c.Optimizer = Adam{WeightDecay: 1000} },
 		"negative epsilon":   func(c *TrainConfig) { c.Optimizer = Adam{Epsilon: -1} },
 	}
 	nn := mustNew(t, Config{Inputs: 2, Layers: []Layer{{1, Sigmoid}}, Seed: 1})
