@@ -92,14 +92,14 @@ func (l Loss) measure(sums, output, target []float64) float64 {
 
 // gradient writes the derivative of the sample's loss with respect to each of
 // the output layer's sums to delta.
-func (l Loss) gradient(delta, output, target []float64, activation Activation) {
+func (l Loss) gradient(delta, sums, output, target []float64, activation Activation) {
 	n := float64(len(target))
 	switch l {
 	case MeanSquaredError:
 		for i, t := range target {
 			delta[i] = 2 * (output[i] - t) / n
 		}
-		activation.chain(delta, output)
+		activation.chain(delta, sums, output)
 	case BinaryCrossEntropy:
 		for i, t := range target {
 			delta[i] = (output[i] - t) / n

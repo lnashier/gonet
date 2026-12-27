@@ -3,6 +3,7 @@ package gonet
 import (
 	"errors"
 	"fmt"
+	"math"
 	"slices"
 )
 
@@ -29,7 +30,7 @@ func (m *onnxModel) network() (*Network, error) {
 
 	// Each value is defined once, so this cannot go in circles.
 	for {
-		derived, rest := m.labels(value)
+		derived, rest := m.labels(value, b.label)
 		if rest == nil {
 			for _, out := range m.outputs {
 				if !derived[out] {
@@ -37,6 +38,13 @@ func (m *onnxModel) network() (*Network, error) {
 				}
 			}
 			return b.finish()
+		}
+		if a, next := m.gated(value); a != "" {
+			if err := b.activate(a); err != nil {
+				return nil, fmt.Errorf("activation %q: %w", a, err)
+			}
+			value = next
+			continue
 		}
 		if users := m.users[value]; len(users) > 1 {
 			return nil, fmt.Errorf("%w: %s, because the model has branches", ErrUnsupported, rest)
@@ -48,10 +56,17 @@ func (m *onnxModel) network() (*Network, error) {
 			}
 			return nil, fmt.Errorf("%s: %w", n, err)
 		}
-		if len(n.outputs) == 0 || n.outputs[0] == "" {
+		output := 0
+		if n.operator == "LinearClassifier" {
+			output = 1 // the first is the label
+		}
+		if output >= len(n.outputs) || n.outputs[output] == "" {
 			return nil, fmt.Errorf("%s: no output", n)
 		}
-		value = n.outputs[0]
+		if output == 1 {
+			b.label = n.outputs[0]
+		}
+		value = n.outputs[output]
 	}
 }
 
@@ -61,8 +76,9 @@ func (n *onnxNode) String() string {
 
 // labels checks if everything that depends on value only turns it, as the
 // probabilities of a classifier, into labels. If so, it returns all values that
-// were derived; if not, it returns a node that does something else.
-func (m *onnxModel) labels(value string) (derived map[string]bool, rest *onnxNode) {
+// were derived; if not, it returns a node that does something else. The label is
+// a value that already is one, or empty.
+func (m *onnxModel) labels(value, label string) (derived map[string]bool, rest *onnxNode) {
 	derived = map[string]bool{value: true}
 	add := func(n *onnxNode) (added []string) {
 		for _, out := range n.outputs {
@@ -74,6 +90,10 @@ func (m *onnxModel) labels(value string) (derived map[string]bool, rest *onnxNod
 		return added
 	}
 	probabilities, labels := []string{value}, []string(nil)
+	if label != "" {
+		derived[label] = true
+		labels = append(labels, label)
+	}
 	for len(probabilities) > 0 {
 		p := probabilities[0]
 		probabilities = probabilities[1:]
@@ -139,6 +159,110 @@ func (m *onnxModel) bothClasses(p string) *onnxNode {
 	return concat
 }
 
+// gated recognizes activations that models compute in several steps: SiLU, which
+// is x * sigmoid(x), and GELU, which is x * (1 + erf(x / sqrt(2))) / 2. It
+// returns the activation and the name of its result.
+func (m *onnxModel) gated(x string) (a Activation, result string) {
+	users := m.users[x]
+	if len(users) != 2 || slices.Contains(m.outputs, x) {
+		return "", ""
+	}
+	for i, product := range users {
+		if product.operator != "Mul" || len(product.inputs) != 2 || len(product.outputs) != 1 {
+			continue
+		}
+		factor := product.inputs[0]
+		if factor == x {
+			factor = product.inputs[1]
+		}
+		if len(m.users[factor]) != 1 || slices.Contains(m.outputs, factor) {
+			continue
+		}
+		result = product.outputs[0]
+		other := users[1-i]
+		if other.operator == "Sigmoid" && len(other.outputs) == 1 && other.outputs[0] == factor {
+			return SiLU, result
+		}
+
+		scaled, ok := m.scaledBy(other, x, 1/math.Sqrt2)
+		if !ok {
+			continue
+		}
+		erf := m.onlyUser(scaled)
+		if erf == nil || erf.operator != "Erf" {
+			continue
+		}
+		add := m.onlyUser(erf.outputs[0])
+		if add == nil || add.operator != "Add" {
+			continue
+		}
+		if one, ok := m.number(add, erf.outputs[0]); !ok || one != 1 {
+			continue
+		}
+		// The division by 2 comes before or after the product.
+		if whole := add.outputs[0]; whole != factor {
+			if half := m.onlyUser(whole); half != nil {
+				if name, ok := m.scaledBy(half, whole, 0.5); ok && name == factor {
+					return GELU, result
+				}
+			}
+			continue
+		}
+		if half := m.onlyUser(result); half != nil {
+			if name, ok := m.scaledBy(half, result, 0.5); ok {
+				return GELU, name
+			}
+		}
+	}
+	return "", ""
+}
+
+// onlyUser returns the step that takes value, if there is just one, it has one
+// output, and value is not an output of the model.
+func (m *onnxModel) onlyUser(value string) *onnxNode {
+	users := m.users[value]
+	if len(users) != 1 || len(users[0].outputs) != 1 || slices.Contains(m.outputs, value) {
+		return nil
+	}
+	return users[0]
+}
+
+// number returns the constant that n combines value with, if it is one number.
+func (m *onnxModel) number(n *onnxNode, value string) (float64, bool) {
+	if len(n.inputs) != 2 {
+		return 0, false
+	}
+	name := n.inputs[0]
+	if name == value {
+		name = n.inputs[1]
+	}
+	t := m.constants[name]
+	if t == nil || len(t.dims) > 1 {
+		return 0, false
+	}
+	v, err := t.values()
+	if err != nil || len(v) != 1 {
+		return 0, false
+	}
+	return v[0], true
+}
+
+// scaledBy returns the result of n if it multiplies value by about factor.
+func (m *onnxModel) scaledBy(n *onnxNode, value string, factor float64) (result string, ok bool) {
+	c, ok := m.number(n, value)
+	if !ok || len(n.outputs) != 1 {
+		return "", false
+	}
+	switch {
+	case n.operator == "Mul":
+	case n.operator == "Div" && n.inputs[0] == value:
+		c = 1 / c
+	default:
+		return "", false
+	}
+	return n.outputs[0], math.Abs(c-factor) < 1e-6
+}
+
 func (n *onnxNode) integer(attribute string, missing int) int {
 	if a := n.attributes[attribute]; a != nil {
 		return a.i
@@ -160,6 +284,11 @@ type onnxBuilder struct {
 	size    int // values per sample; 0 if not known yet
 	scaling Scaling
 	layers  []layer
+	label   string // the value with a classifier's label, if there is one
+
+	// oneOutput means that a linear classifier has two classes, of which only the
+	// second is kept.
+	oneOutput bool
 
 	open     bool         // the last layer has no activation yet
 	needBias bool         // and may still get a bias
@@ -176,8 +305,15 @@ type onnxChange struct {
 }
 
 func (b *onnxBuilder) step(n *onnxNode, value string) error {
-	if n.domain == "ai.onnx.ml" && n.operator == "Scaler" {
-		return b.scaler(n)
+	if n.domain == "ai.onnx.ml" {
+		switch n.operator {
+		case "Scaler":
+			return b.scaler(n)
+		case "LinearClassifier", "LinearRegressor":
+			return b.linear(n)
+		case "Normalizer":
+			return b.normalizer(n)
+		}
 	}
 	if !standardDomain(n.domain) {
 		return fmt.Errorf("%w: domain %q", ErrUnsupported, n.domain)
@@ -215,6 +351,26 @@ func (b *onnxBuilder) step(n *onnxNode, value string) error {
 		return b.activate(Sigmoid)
 	case "Tanh":
 		return b.activate(Tanh)
+	case "LeakyRelu":
+		if slope := n.float("alpha", leakySlope); math.Abs(slope-leakySlope) > 1e-6 {
+			return fmt.Errorf("%w: slope %.4g, want %v", ErrUnsupported, slope, leakySlope)
+		}
+		return b.activate(LeakyReLU)
+	case "Elu", "Swish":
+		if alpha := n.float("alpha", 1); alpha != 1 {
+			return fmt.Errorf("%w: alpha %.4g, want 1", ErrUnsupported, alpha)
+		}
+		if n.operator == "Swish" {
+			return b.activate(SiLU)
+		}
+		return b.activate(ELU)
+	case "Gelu":
+		if a := n.attributes["approximate"]; a != nil && a.s != "none" {
+			return fmt.Errorf("%w: approximation %q", ErrUnsupported, a.s)
+		}
+		return b.activate(GELU)
+	case "BatchNormalization":
+		return b.normalize(n, value)
 	case "Softmax":
 		missing := -1
 		if b.model.opset < 13 {
@@ -433,10 +589,6 @@ func (b *onnxBuilder) dense(n *onnxNode, value string) error {
 	if transposed {
 		inputs, size = size, inputs
 	}
-	if b.size > 0 && b.size != inputs {
-		return fmt.Errorf("weights for %d values, but there are %d", inputs, b.size)
-	}
-
 	l := layer{activation: Linear, weights: make([]float64, len(w)), biases: make([]float64, size)}
 	for i := range size {
 		for j := range inputs {
@@ -460,6 +612,21 @@ func (b *onnxBuilder) dense(n *onnxNode, value string) error {
 		}
 	}
 
+	if err := b.addLayer(l, inputs); err != nil {
+		return err
+	}
+	b.needBias = n.operator == "MatMul"
+	return nil
+}
+
+// addLayer adds a layer whose activation is not known yet.
+func (b *onnxBuilder) addLayer(l layer, inputs int) error {
+	if b.oneOutput {
+		return fmt.Errorf("%w: a layer after a classifier", ErrUnsupported)
+	}
+	if b.size > 0 && b.size != inputs {
+		return fmt.Errorf("weights for %d values, but there are %d", inputs, b.size)
+	}
 	if err := b.closeLayer(Linear); err != nil {
 		return err
 	}
@@ -474,7 +641,96 @@ func (b *onnxBuilder) dense(n *onnxNode, value string) error {
 		}
 	}
 	b.layers = append(b.layers, l)
-	b.size, b.open, b.needBias = size, true, n.operator == "MatMul"
+	b.size, b.open = len(l.biases), true
+	return nil
+}
+
+// linear adds the layer of a LinearClassifier or LinearRegressor.
+func (b *onnxBuilder) linear(n *onnxNode) error {
+	if b.rank != 2 {
+		return fmt.Errorf("%w: input with %d dimensions", ErrUnsupported, b.rank)
+	}
+	var weights, biases []float64
+	if a := n.attributes["coefficients"]; a != nil {
+		weights = slices.Clone(a.floats)
+	}
+	if a := n.attributes["intercepts"]; a != nil {
+		biases = slices.Clone(a.floats)
+	}
+	if len(biases) == 0 || len(weights) == 0 || len(weights)%len(biases) != 0 {
+		return fmt.Errorf("%d coefficients with %d intercepts", len(weights), len(biases))
+	}
+	if !allFinite(weights) || !allFinite(biases) {
+		return errors.New("a coefficient is not finite")
+	}
+	transform := "NONE"
+	if a := n.attributes["post_transform"]; a != nil {
+		transform = a.s
+	}
+	activation, ok := map[string]Activation{"NONE": Linear, "LOGISTIC": Sigmoid, "SOFTMAX": Softmax}[transform]
+	if !ok {
+		return fmt.Errorf("%w: post_transform %q", ErrUnsupported, transform)
+	}
+	if n.operator == "LinearClassifier" && len(biases) == 1 {
+		return fmt.Errorf("%w: one row of coefficients", ErrUnsupported)
+	}
+
+	// For two classes, scikit-learn writes the second one and its opposite.
+	inputs, oneOutput := len(weights)/len(biases), false
+	if len(biases) == 2 && activation == Sigmoid && biases[0] == -biases[1] {
+		opposite := true
+		for i, w := range weights[:inputs] {
+			opposite = opposite && w == -weights[inputs+i]
+		}
+		if opposite {
+			weights, biases, oneOutput = weights[inputs:], biases[1:], true
+		}
+	}
+	if err := b.addLayer(layer{weights: weights, biases: biases}, inputs); err != nil {
+		return err
+	}
+	b.oneOutput = oneOutput
+	return b.closeLayer(activation)
+}
+
+// normalizer accepts a Normalizer that has no effect, because the values
+// already add up to 1.
+func (b *onnxBuilder) normalizer(n *onnxNode) error {
+	a := n.attributes["norm"]
+	isSoftmax := len(b.layers) > 0 && !b.open && b.layers[len(b.layers)-1].activation == Softmax
+	if a == nil || a.s != "L1" || len(b.pending) > 0 || !isSoftmax && !b.oneOutput {
+		return ErrUnsupported
+	}
+	return nil
+}
+
+// normalize notes a BatchNormalization, which computes
+// (x - mean) / sqrt(variance + epsilon) * scale + offset when predicting.
+func (b *onnxBuilder) normalize(n *onnxNode, value string) error {
+	if n.inputs[0] != value || b.rank != 2 || n.integer("training_mode", 0) != 0 {
+		return ErrUnsupported
+	}
+	var parts [4][]float64 // scale, offset, mean and variance
+	for i := range parts {
+		dims, values, err := b.constant(n, i+1)
+		if err != nil {
+			return err
+		}
+		if len(dims) != 1 || i > 0 && len(values) != len(parts[0]) || b.size > 0 && len(values) != b.size {
+			return fmt.Errorf("constant of shape %v for %d values", dims, b.size)
+		}
+		parts[i] = values
+	}
+	scale, epsilon := slices.Clone(parts[0]), n.float("epsilon", 1e-5)
+	for i, variance := range parts[3] {
+		if !(variance+epsilon > 0) {
+			return fmt.Errorf("variance %v", variance)
+		}
+		scale[i] /= math.Sqrt(variance + epsilon)
+	}
+	b.needBias = false
+	b.pending = append(b.pending, onnxChange{operator: "Sub", values: parts[2]},
+		onnxChange{operator: "Mul", values: scale}, onnxChange{operator: "Add", values: parts[1]})
 	return nil
 }
 

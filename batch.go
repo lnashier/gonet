@@ -16,6 +16,7 @@ type batch struct {
 	samples []sample
 	params  int         // weights and biases in the network
 	deltas  [][]float64 // per layer, for each sample: derivative of the loss by each node's sum
+	sums    [][]float64 // per layer, for each sample: before activation; nil where nothing needs them
 	outputs [][]float64 // per layer, for each sample
 }
 
@@ -23,7 +24,6 @@ type sample struct {
 	input  []float64    // after scaling
 	target []float64    // after scaling
 	scaled [2][]float64 // memory for input and target; nil without scaling
-	sums   []float64    // the output layer's values before activation
 	loss   float64
 }
 
@@ -35,23 +35,26 @@ func newBatch(nn *Network, loss Loss, size int) *batch {
 		nn:      nn,
 		loss:    loss,
 		samples: make([]sample, size),
+		sums:    make([][]float64, len(nn.layers)),
 		outputs: make([][]float64, len(nn.layers)),
 		deltas:  make([][]float64, len(nn.layers)),
 	}
 	for i := range b.samples {
 		s := &b.samples[i]
-		s.sums = make([]float64, len(nn.output().biases))
 		if !nn.scaling.isZero() {
 			s.scaled[0] = make([]float64, nn.inputs)
 		}
 		if !nn.targetScaling.isZero() {
-			s.scaled[1] = make([]float64, len(s.sums))
+			s.scaled[1] = make([]float64, len(nn.output().biases))
 		}
 	}
 	for i, l := range nn.layers {
 		b.params += len(l.weights) + len(l.biases)
 		b.outputs[i] = make([]float64, size*len(l.biases))
 		b.deltas[i] = make([]float64, size*len(l.biases))
+		if i == len(nn.layers)-1 || l.activation.needsSums() {
+			b.sums[i] = make([]float64, size*len(l.biases))
+		}
 	}
 	return b
 }
@@ -64,6 +67,14 @@ func row(values []float64, k, size int) []float64 {
 // output returns what layer i gave for sample k.
 func (b *batch) output(i, k int) []float64 {
 	return row(b.outputs[i], k, len(b.nn.layers[i].biases))
+}
+
+// sum returns the sums of layer i for sample k, or nil if nothing needs them.
+func (b *batch) sum(i, k int) []float64 {
+	if b.sums[i] == nil {
+		return nil
+	}
+	return row(b.sums[i], k, len(b.nn.layers[i].biases))
 }
 
 func (b *batch) delta(i, k int) []float64 {
@@ -91,22 +102,21 @@ func (b *batch) forward(k int, input, target []float64) {
 	}
 	s.input, s.target = input, target
 
-	last := len(b.nn.layers) - 1
-	for i := range last {
-		b.nn.layers[i].forward(b.output(i, k), b.layerInput(i, k))
+	for i := range b.nn.layers {
+		l, output := &b.nn.layers[i], b.output(i, k)
+		l.sum(output, b.layerInput(i, k))
+		copy(b.sum(i, k), output)
+		l.activation.apply(output)
 	}
-	l, output := &b.nn.layers[last], b.output(last, k)
-	l.sum(s.sums, b.layerInput(last, k))
-	copy(output, s.sums)
-	l.activation.apply(output)
-	s.loss = b.loss.measure(s.sums, output, target)
+	last := len(b.nn.layers) - 1
+	s.loss = b.loss.measure(b.sum(last, k), b.output(last, k), target)
 }
 
 // backward computes the deltas of sample k, times scale, after forward.
 func (b *batch) backward(k int, scale float64) {
 	last := len(b.nn.layers) - 1
 	delta := b.delta(last, k)
-	b.loss.gradient(delta, b.output(last, k), b.samples[k].target, b.nn.layers[last].activation)
+	b.loss.gradient(delta, b.sum(last, k), b.output(last, k), b.samples[k].target, b.nn.layers[last].activation)
 	for j := range delta {
 		delta[j] *= scale
 	}
@@ -114,7 +124,7 @@ func (b *batch) backward(k int, scale float64) {
 		before := b.delta(i-1, k)
 		clear(before)
 		addProducts(before, b.nn.layers[i].weights, b.delta(i, k))
-		b.nn.layers[i-1].activation.chain(before, b.output(i-1, k))
+		b.nn.layers[i-1].activation.chain(before, b.sum(i-1, k), b.output(i-1, k))
 	}
 }
 

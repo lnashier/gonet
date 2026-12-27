@@ -182,7 +182,7 @@ Choose the output layer and loss by task:
 | One class out of many                   | `Softmax`         | `CrossEntropy`       | `gonet.OneHot(class, classes)` |
 
 `Fit` returns an error for combinations that don't work together. For hidden layers, we suggest starting with one or two
-`ReLU` layers of 16 to 64 nodes.
+`ReLU` layers of 16 to 64 nodes. `LeakyReLU`, `ELU`, `GELU`, `SiLU` and `Tanh` are alternatives to try.
 
 A network that trains for too long starts to memorize its training data and gets worse on new data. Pass validation data
 to stop in time:
@@ -277,16 +277,19 @@ nn, err := gonet.ImportONNX(file)
 
 The result is a normal network: you can use it, save it as JSON and train it further.
 
-| Can be imported                                                                 | Returns `ErrUnsupported`                          |
-|---------------------------------------------------------------------------------|---------------------------------------------------|
-| PyTorch networks of `Linear`, `ReLU`, `Tanh`, `Sigmoid`, `Softmax` and `Dropout` | other activations, such as `LeakyReLU`            |
-| scikit-learn `MLPClassifier` and `MLPRegressor` with one target                 | logistic regression, decision trees               |
-| these in a pipeline with `StandardScaler`                                       | other preprocessing, such as one-hot encoding     |
-| networks that gonet exported                                                    | convolutions, skip connections, several inputs    |
+| Can be imported                                                                  | Returns `ErrUnsupported`                       |
+|----------------------------------------------------------------------------------|------------------------------------------------|
+| PyTorch: `Linear`, `Dropout`, `BatchNorm1d` and gonet's activations              | other activations, such as `Hardswish`         |
+| scikit-learn: `MLPClassifier`, and `MLPRegressor` with one target                | decision trees and support vector machines     |
+| scikit-learn: linear and logistic regression                                     | `SGDClassifier` with three or more classes     |
+| scikit-learn: these in a pipeline with `StandardScaler`                          | other preprocessing, such as one-hot encoding  |
+| Networks that gonet exported                                                     | convolutions, skip connections, several inputs |
 
 - **PyTorch classifiers** often leave out the last activation, because the loss contains it. Add it with
   `nn.WithOutput(gonet.Softmax)`, or `gonet.Sigmoid` for yes or no.
 - **scikit-learn classifiers with two classes** give one output: the probability of the second class.
+- **`LeakyReLU` and `ELU`** need their default settings, a slope of 0.01 and an alpha of 1. `GELU` must be the exact form.
+- **Batch normalization** becomes part of the weights. Predictions are the same, but `Fit` continues without it.
 - **PyTorch's newer exporter** writes weights to a second file by default. Pass `external_data=False` to
   `torch.onnx.export` to keep them in one.
 

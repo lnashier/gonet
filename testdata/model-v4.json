@@ -1,0 +1,1 @@
+{"format":"gonet","version":4,"inputs":1,"layers":[{"size":1,"activation":"gelu","weights":[1],"biases":[0]},{"size":1,"activation":"silu","weights":[3],"biases":[0]},{"size":1,"activation":"elu","weights":[4],"biases":[0]},{"size":1,"activation":"leaky_relu","weights":[5],"biases":[0.5]}]}

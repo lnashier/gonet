@@ -153,10 +153,10 @@ func newLayer(inputs int, cfg Layer, rng *rand.Rand) layer {
 		weights:    make([]float64, inputs*cfg.Size),
 		biases:     make([]float64, cfg.Size),
 	}
-	// Glorot initialization, or He for ReLU: weights are uniform in
+	// Glorot initialization, or He for ReLU and similar ones: weights are uniform in
 	// [-limit, limit), sized to keep the signal's scale from layer to layer.
 	limit := math.Sqrt(6 / float64(inputs+cfg.Size))
-	if cfg.Activation == ReLU {
+	if cfg.Activation.likeReLU() {
 		limit = math.Sqrt(6 / float64(inputs))
 	}
 	for i := range l.weights {

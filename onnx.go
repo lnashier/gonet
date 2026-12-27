@@ -61,6 +61,23 @@ func (nn *Network) onnx() (protobuf, error) {
 			g.node("Relu", nil, "", 0)
 		case Softmax:
 			g.node("Softmax", nil, "axis", 1)
+		case LeakyReLU: // the default slope is the same as gonet's
+			g.node("LeakyRelu", nil, "", 0)
+		case ELU:
+			g.node("Elu", nil, "", 0)
+		case GELU:
+			// The Gelu operator is too new for some tools. This is
+			// x * (1 + erf(x / sqrt(2))) / 2.
+			x, name := g.last, fmt.Sprintf("layer%d_", i)
+			g.add("Div", name+"sqrt2", []float64{math.Sqrt2})
+			g.node("Erf", nil, "", 0)
+			g.add("Add", name+"one", []float64{1})
+			g.node("Mul", []string{x}, "", 0)
+			g.add("Mul", name+"half", []float64{0.5})
+		case SiLU:
+			x := g.last
+			g.node("Sigmoid", nil, "", 0)
+			g.node("Mul", []string{x}, "", 0)
 		}
 		inputs = len(l.biases)
 	}
@@ -109,7 +126,8 @@ type onnxGraph struct {
 }
 
 // node adds a step with further inputs, which are names of tensors, and an
-// attribute unless its name is empty.
+// attribute unless its name is empty. An input can also be the result of an
+// earlier step.
 func (g *onnxGraph) node(operator string, inputs []string, attribute string, value uint64) {
 	var n protobuf
 	n.text(1, g.last)
@@ -129,7 +147,8 @@ func (g *onnxGraph) node(operator string, inputs []string, attribute string, val
 	g.nodes = append(g.nodes, n)
 }
 
-// add adds a step that combines each column with its own value.
+// add adds a step that combines each column with its own value, or all with the
+// same one.
 func (g *onnxGraph) add(operator, name string, values []float64) {
 	g.tensor(name, values, len(values))
 	g.node(operator, []string{name}, "", 0)

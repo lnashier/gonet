@@ -12,3 +12,10 @@ tmp/
 demo/
 bin/
 .vscode/
+
+# Models and datasets are too large for git. Small ones for tests go in testdata.
+*.onnx
+*.arff
+*.safetensors
+!testdata/**/*.onnx
+!**/testdata/**/*.onnx

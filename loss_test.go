@@ -9,7 +9,7 @@ import (
 )
 
 var (
-	activations = []Activation{Linear, Sigmoid, Tanh, ReLU, Softmax}
+	activations = []Activation{Linear, Sigmoid, Tanh, ReLU, Softmax, LeakyReLU, ELU, GELU, SiLU}
 	losses      = []Loss{MeanSquaredError, BinaryCrossEntropy, CrossEntropy}
 )
 
@@ -25,6 +25,7 @@ func identity(size int, activation Activation) *Network {
 func TestLossPairs(t *testing.T) {
 	want := map[string]bool{
 		"mse linear": true, "mse sigmoid": true, "mse tanh": true, "mse relu": true,
+		"mse leaky_relu": true, "mse elu": true, "mse gelu": true, "mse silu": true,
 		"binary_cross_entropy sigmoid": true,
 		"cross_entropy softmax":        true,
 	}

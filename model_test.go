@@ -57,6 +57,25 @@ func TestLoadVersion2(t *testing.T) {
 	}
 }
 
+// TestLoadVersion4 reads a file that must stay readable. Do not change it.
+func TestLoadVersion4(t *testing.T) {
+	nn, err := LoadFile("testdata/model-v4.json")
+	if err != nil {
+		t.Fatal(err)
+	}
+	a := -0.15865525393145707         // GELU of -1
+	b := 3 * a / (1 + math.Exp(-3*a)) // SiLU
+	c := math.Exp(4*b) - 1            // ELU
+	d := 0.01 * (5*c + 0.5)           // LeakyReLU
+	if got := mustPredict(t, nn, -1); !near(got, []float64{d}) {
+		t.Errorf("Predict = %v, want %v", got, d)
+	}
+	var buf bytes.Buffer
+	if err := nn.Save(&buf); err != nil || !strings.Contains(buf.String(), `"version":4,`) {
+		t.Errorf("saved as %s, %v", buf.String(), err)
+	}
+}
+
 func TestSaveUsesOldestVersion(t *testing.T) {
 	scaling := Scaling{Offsets: []float64{1}, Scales: []float64{2}}
 	for _, tt := range []struct {
@@ -125,7 +144,7 @@ func TestLoadRejectsInvalidModel(t *testing.T) {
 		{"two models", ok, ok + ok, ""},
 		{"other format", `"gonet"`, `"other"`, `format is "other"`},
 		{"no version", `"version":1,`, ``, "unknown version 0"},
-		{"newer version", `"version":1,`, `"version":4,"extra":{},`, "version 4 is newer"},
+		{"newer version", `"version":1,`, `"version":5,"extra":{},`, "version 5 is newer"},
 		{"unknown field", `"inputs"`, `"extra":{},"inputs"`, "extra"},
 		{"no inputs", `"inputs":2,`, ``, "Inputs"},
 		{"no layers", `"layers":[`, `"layers":[],"x":[`, ""},
@@ -236,7 +255,7 @@ func TestFileErrors(t *testing.T) {
 // FuzzLoad checks that Load never panics, and that whatever it accepts can be
 // used and saved.
 func FuzzLoad(f *testing.F) {
-	for _, name := range []string{"testdata/model-v1.json", "testdata/model-v2.json", "testdata/model-v3.json"} {
+	for _, name := range []string{"testdata/model-v1.json", "testdata/model-v2.json", "testdata/model-v3.json", "testdata/model-v4.json"} {
 		model, err := os.ReadFile(name)
 		if err != nil {
 			f.Fatal(err)

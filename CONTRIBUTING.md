@@ -49,6 +49,8 @@ go test -run '^$' -bench . -benchmem .
   compares them to the last bit. Run the tests with `-tags purego` as well.
 - **Old model files stay readable.** Never change the files in `testdata/`. A change that older versions of gonet would
   misread needs a new version of the file format, with its own sample file and test.
+- **No large files.** Models and datasets do not go in git. Examples download them to `bin`, which git ignores, and CI
+  rejects files above 256 KB.
 - **Errors instead of surprises.** Invalid settings or data return an error that wraps one of the variables in
   `errors.go`.
 

@@ -14,11 +14,11 @@ import (
 
 const (
 	modelFormat  = "gonet"
-	modelVersion = 3 // the newest that Load can read
+	modelVersion = 4 // the newest that Load can read
 )
 
-// modelFile is the content of a model file. Version 2 added scaling and version
-// 3 added the encoder. A file has the oldest version that covers its content, so
+// modelFile is the content of a model file. Version 2 added scaling, version 3
+// the encoder, and version 4 more activations. A file has the oldest version that covers its content, so
 // that older versions of this package can read it if possible. A change that they
 // would misread needs a new version.
 type modelFile struct {
@@ -108,6 +108,12 @@ func modelEncoder(columns []modelColumn) (*Encoder, error) {
 
 // oldestVersion returns the version of the file format that m needs.
 func (m *modelFile) oldestVersion() int {
+	for _, l := range m.Layers {
+		switch l.Activation {
+		case LeakyReLU, ELU, GELU, SiLU:
+			return 4
+		}
+	}
 	switch {
 	case m.Encoder != nil:
 		return 3
@@ -137,7 +143,6 @@ func (nn *Network) Save(w io.Writer) error {
 		Scaling:       newModelScaling(nn.scaling),
 		TargetScaling: newModelScaling(nn.targetScaling),
 	}
-	m.Version = m.oldestVersion()
 	for _, l := range nn.layers {
 		m.Layers = append(m.Layers, modelLayer{
 			Size:       len(l.biases),
@@ -146,6 +151,7 @@ func (nn *Network) Save(w io.Writer) error {
 			Biases:     l.biases,
 		})
 	}
+	m.Version = m.oldestVersion()
 	if err := json.NewEncoder(w).Encode(m); err != nil {
 		return fmt.Errorf("gonet: save: %w", err)
 	}

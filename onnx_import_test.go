@@ -78,6 +78,8 @@ func (f *onnxFile) node(operator, inputs, outputs string, attributes ...any) *on
 		switch v := attributes[i+1].(type) {
 		case int:
 			a.integer(3, uint64(v))
+		case string:
+			a.text(4, v)
 		case []float32:
 			a.bytes(7, packed(v))
 		case float32:
@@ -137,6 +139,8 @@ func TestImportONNX(t *testing.T) {
 	plain := func(x, y float64) float64 { return 2*relu(x+3*y+0.5) - 3*relu(2*x-4*y-1) + 4 }
 	sigmoid := func(x float64) float64 { return 1 / (1 + math.Exp(-x)) }
 
+	gelu := func(x float64) float64 { return x * (1 + math.Erf(x/math.Sqrt2)) / 2 }
+
 	for _, tt := range []struct {
 		name string
 		file []byte
@@ -180,6 +184,58 @@ func TestImportONNX(t *testing.T) {
 				x, y = (x-3)*0.5, (y+1)*0.5
 				return []float64{x + 3*y + 0.5, 2*x - 4*y - 1}
 			}},
+		{"other activations", newONNXFile(0, 2).layers().
+			node("Gemm", "x w1 b1", "a").node("LeakyRelu", "a", "b").node("Gemm", "b w1", "c").node("Elu", "c", "d", "alpha", float32(1)).
+			node("Gemm", "d w1", "e").node("Gelu", "e", "f", "approximate", "none").node("Gemm", "f w2", "g").node("Swish", "g", "y").model("y"),
+			func(x, y float64) []float64 {
+				leaky := func(x float64) float64 { return max(x, 0.01*x) }
+				elu := func(x float64) float64 { return max(x, 0) + math.Exp(min(x, 0)) - 1 }
+				a, b := leaky(x+3*y+0.5), leaky(2*x-4*y-1)
+				c, d := elu(a+3*b), elu(2*a-4*b)
+				e, g := gelu(c+3*d), gelu(2*c-4*d)
+				z := 2*e - 3*g
+				return []float64{z * sigmoid(z)}
+			}},
+		{"activations in several steps", newONNXFile(0, 2).layers().
+			constant("r", onnxDouble, []float64{math.Sqrt2}).constant("q", onnxDouble, []float64{math.Sqrt2 / 2}).
+			constant("one", onnxFloat, []float64{1}).constant("half", onnxFloat, []float64{0.5}).constant("two", onnxFloat, []float64{2}).
+			node("Gemm", "x w1 b1", "a").
+			node("Div", "a r", "a1").node("Erf", "a1", "a2").node("Add", "a2 one", "a3").node("Mul", "a a3", "a4").node("Mul", "a4 half", "b").
+			node("Gemm", "b w1", "c").
+			node("Mul", "q c", "c1").node("Erf", "c1", "c2").node("Add", "one c2", "c3").node("Div", "c3 two", "c4").node("Mul", "c4 c", "d").
+			node("Gemm", "d w2", "e").node("Sigmoid", "e", "e1").node("Mul", "e e1", "y").model("y"),
+			func(x, y float64) []float64 {
+				a, b := gelu(x+3*y+0.5), gelu(2*x-4*y-1)
+				c, d := gelu(a+3*b), gelu(2*a-4*b)
+				z := 2*c - 3*d
+				return []float64{z * sigmoid(z)}
+			}},
+		{"batch normalization", newONNXFile(0, 2).layers().
+			constant("s", onnxFloat, []float64{2, -3}, 2).constant("o", onnxFloat, []float64{0.5, 1}, 2).
+			constant("m", onnxFloat, []float64{1, -1}, 2).constant("v", onnxDouble, []float64{3.75, 0}, 2).
+			node("BatchNormalization", "x s o m v", "x1", "epsilon", float32(0.25)).node("MatMul", "x1 w1", "a").
+			node("BatchNormalization", "a s o m v", "b", "epsilon", float32(0.25)).node("Relu", "b", "y").model("y"),
+			func(x, y float64) []float64 {
+				x, y = (x-1)/2*2+0.5, (y+1)/0.5*-3+1
+				a, b := x+3*y, 2*x-4*y
+				return []float64{relu((a-1)/2*2 + 0.5), relu((b+1)/0.5*-3 + 1)}
+			}},
+		{"logistic regression", newONNXFile(0, 2).
+			node("ai.onnx.ml:LinearClassifier", "x", "l p", "coefficients", []float32{-1, -2, 1, 2}, "intercepts", []float32{-0.5, 0.5}, "post_transform", "LOGISTIC").
+			node("ai.onnx.ml:Normalizer", "p", "p1", "norm", "L1").node("Cast", "l", "label", "to", onnxInt64).node("ai.onnx.ml:ZipMap", "p1", "map").model("label", "map"),
+			func(x, y float64) []float64 { return []float64{sigmoid(x + 2*y + 0.5)} }},
+		{"linear classifier with softmax", newONNXFile(0, 2).layers().
+			node("Sub", "x b1", "x1").
+			node("ai.onnx.ml:LinearClassifier", "x1", "l p", "coefficients", []float32{1, 2, 3, 4}, "intercepts", []float32{0, 1}, "post_transform", "SOFTMAX").
+			node("ai.onnx.ml:Normalizer", "p", "p1", "norm", "L1").model("l", "p1"),
+			func(x, y float64) []float64 {
+				x, y = x-0.5, y+1
+				p := sigmoid(x + 2*y - (3*x + 4*y + 1))
+				return []float64{p, 1 - p}
+			}},
+		{"linear regression", newONNXFile(0, 2).
+			node("ai.onnx.ml:LinearRegressor", "x", "y", "coefficients", []float32{1, 2}, "intercepts", []float32{3}).model("y"),
+			func(x, y float64) []float64 { return []float64{x + 2*y + 3} }},
 		{"negative input scaling", newONNXFile(0, 2).layers().
 			constant("one", onnxFloat, []float64{1}, 1).constant("c", onnxFloat, []float64{2, -3}, 2).
 			node("Sub", "one x", "x1").node("Mul", "x1 c", "x2").node("Gemm", "x2 w1 b1", "y").model("y"),
@@ -243,8 +299,8 @@ func TestImportONNXFiles(t *testing.T) {
 	if err := json.Unmarshal(content, &files); err != nil {
 		t.Fatal(err)
 	}
-	if len(files) != 4 {
-		t.Errorf("got %d files, want 4", len(files))
+	if len(files) != 8 {
+		t.Errorf("got %d files, want 8", len(files))
 	}
 	for name, want := range files {
 		model, err := os.ReadFile("testdata/onnx/" + name)
@@ -401,6 +457,22 @@ func TestImportONNXRejects(t *testing.T) {
 		{"cast to integers", base().node("Cast", "x", "a", "to", onnxInt64).node("Gemm", "a w1", "y").model("y"), ErrUnsupported, "type 7"},
 		{"scaler for another size", base().node("ai.onnx.ml:Scaler", "x", "a", "scale", []float32{1, 2, 3}).node("Gemm", "a w1", "y").model("y"), ErrModel, "3 values"},
 		{"scaler with NaN", base().node("ai.onnx.ml:Scaler", "x", "a", "scale", []float32{float32(math.NaN())}).node("Gemm", "a w1", "y").model("y"), ErrUnsupported, "scale"},
+		{"other slope", base().node("Gemm", "x w1", "a").node("LeakyRelu", "a", "y", "alpha", float32(0.2)).model("y"), ErrUnsupported, "slope 0.2"},
+		{"other alpha", base().node("Gemm", "x w1", "a").node("Elu", "a", "y", "alpha", float32(2)).model("y"), ErrUnsupported, "alpha 2"},
+		{"approximate GELU", base().node("Gemm", "x w1", "a").node("Gelu", "a", "y", "approximate", "tanh").model("y"), ErrUnsupported, "tanh"},
+		{"almost SiLU", base().node("Gemm", "x w1", "a").node("Sigmoid", "a", "b").node("Mul", "a b", "c").node("Mul", "c b", "y").model("y"), ErrUnsupported, "branches"},
+		{"almost GELU", base().constant("c", onnxFloat, []float64{0.7}).constant("one", onnxFloat, []float64{1}).node("Gemm", "x w1", "a").
+			node("Mul", "a c", "b").node("Erf", "b", "d").node("Add", "d one", "e").node("Mul", "a e", "y").model("y"), ErrUnsupported, "branches"},
+		{"gated input", base().node("Sigmoid", "x", "b").node("Mul", "x b", "y").model("y"), ErrUnsupported, "no layer"},
+		{"batch normalization while training", base().node("BatchNormalization", "x b1 b1 b1 b1", "y", "training_mode", 1).model("y"), ErrUnsupported, "BatchNormalization"},
+		{"negative variance", base().node("BatchNormalization", "x b1 b1 b1 b1", "y").model("y"), ErrModel, "variance"},
+		{"batch normalization of another size", base().constant("c", onnxFloat, []float64{1, 2, 3}, 3).node("BatchNormalization", "x c c c c", "y").model("y"), ErrModel, "shape"},
+		{"probit", newONNXFile(0, 2).node("ai.onnx.ml:LinearRegressor", "x", "y", "coefficients", []float32{1, 2}, "intercepts", []float32{3}, "post_transform", "PROBIT").model("y"), ErrUnsupported, "PROBIT"},
+		{"coefficients that do not fit", newONNXFile(0, 2).node("ai.onnx.ml:LinearRegressor", "x", "y", "coefficients", []float32{1, 2, 3}, "intercepts", []float32{3, 4}).model("y"), ErrModel, "3 coefficients"},
+		{"infinite coefficient", newONNXFile(0, 2).node("ai.onnx.ml:LinearRegressor", "x", "y", "coefficients", []float32{1, float32(math.Inf(1))}, "intercepts", []float32{3}).model("y"), ErrModel, "finite"},
+		{"layer after a classifier", newONNXFile(0, 2).layers().node("ai.onnx.ml:LinearClassifier", "x", "l p", "coefficients", []float32{-1, -2, 1, 2}, "intercepts", []float32{-1, 1}, "post_transform", "LOGISTIC").
+			node("Gemm", "p w2", "y").model("y"), ErrUnsupported, "after a classifier"},
+		{"normalizer that matters", base().node("Gemm", "x w1", "a").node("Sigmoid", "a", "p").node("ai.onnx.ml:Normalizer", "p", "y", "norm", "L1").model("y"), ErrUnsupported, "Normalizer"},
 		{"text as weights", base().constant("c", 8, nil, 2, 2).node("Gemm", "x c", "y").model("y"), ErrUnsupported, "type 8"},
 		{"classes in another order", base().constant("one", onnxFloat, []float64{1}).node("Gemm", "x w1", "a").node("Sigmoid", "a", "p").
 			node("Sub", "one p", "q").node("Concat", "p q", "y", "axis", 1).model("y"), ErrUnsupported, "branches"},

@@ -96,13 +96,13 @@ func runONNX(t *testing.T, model []byte, input []float64) []float64 {
 		var out []float32
 		switch operator := node.text(4); operator {
 		case "Sub":
-			out = each(func(i int, x float32) float32 { return x - in[1][i] })
+			out = each(func(i int, x float32) float32 { return x - in[1][i%len(in[1])] })
 		case "Div":
-			out = each(func(i int, x float32) float32 { return x / in[1][i] })
+			out = each(func(i int, x float32) float32 { return x / in[1][i%len(in[1])] })
 		case "Mul":
-			out = each(func(i int, x float32) float32 { return x * in[1][i] })
+			out = each(func(i int, x float32) float32 { return x * in[1][i%len(in[1])] })
 		case "Add":
-			out = each(func(i int, x float32) float32 { return x + in[1][i] })
+			out = each(func(i int, x float32) float32 { return x + in[1][i%len(in[1])] })
 		case "Identity":
 			out = in[0]
 		case "Gemm":
@@ -112,6 +112,12 @@ func runONNX(t *testing.T, model []byte, input []float64) []float64 {
 				}
 				out = append(out, sum)
 			}
+		case "LeakyRelu":
+			out = activation(LeakyReLU)
+		case "Elu":
+			out = activation(ELU)
+		case "Erf":
+			out = each(func(_ int, x float32) float32 { return float32(math.Erf(float64(x))) })
 		case "Relu":
 			out = activation(ReLU)
 		case "Sigmoid":

@@ -14,11 +14,13 @@ import (
 // saved like any other network.
 //
 // It supports fully connected layers with the activations of this package,
-// constants that scale the inputs or outputs, and scikit-learn's StandardScaler. Dropout is ignored, and so are
-// steps that turn a classifier's probabilities into labels; use Argmax. For a
-// scikit-learn classifier with two classes, the only output is the probability
-// of the second class. Anything else returns ErrUnsupported, with the name of
-// the step. A file that is not a valid model returns ErrModel.
+// batch normalization, constants that scale the inputs or outputs, and
+// scikit-learn's StandardScaler and linear models. Batch normalization becomes
+// part of the weights, so training continues without it. Dropout is ignored, and
+// so are steps that turn a classifier's probabilities into labels; use Argmax.
+// For a scikit-learn classifier with two classes, the only output is the
+// probability of the second class. Anything else returns ErrUnsupported, with the
+// name of the step. A file that is not a valid model returns ErrModel.
 //
 // Many PyTorch models end with a Linear layer because their loss contains the
 // last activation. Use WithOutput to add it.
@@ -86,6 +88,7 @@ type onnxNode struct {
 type onnxAttribute struct {
 	f      float64
 	i      int
+	s      string
 	tensor *onnxTensor
 	floats []float64
 }
@@ -258,6 +261,8 @@ func readNode(data []byte) (*onnxNode, error) {
 					a.f = float64(math.Float32frombits(uint32(f.integer)))
 				case 3:
 					a.i = int(f.integer)
+				case 4:
+					a.s = string(f.bytes)
 				case 5:
 					_, a.tensor, err = readTensor(f.bytes)
 				case 7:
