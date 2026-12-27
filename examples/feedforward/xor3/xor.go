@@ -3,63 +3,52 @@ package xor3
 import (
 	"context"
 	"fmt"
-	"github.com/lnashier/gonet/feedforward"
-	"github.com/lnashier/gonet/fns"
-	"github.com/lnashier/gonet/help"
+
+	"feedforward/example"
+
+	"github.com/lnashier/gonet"
 )
 
-// Build trains a 3 variable XOR function
-func Build(ctx context.Context) {
-	// We want to model 3 variables XOR function
-	inputSize := 3
-	// Output is a single value 0 or 1
-	outputSize := 1
-	// Nodes in hidden layer
-	hiddenSize := 4
-
-	nn := feedforward.New(
-		// defined above
-		feedforward.Shapes([]int{inputSize, hiddenSize, outputSize}),
-
-		// This is chosen based on prior knowledge of training data.
-		// Sigmoid function squashes the output to the range [0, 1],
-		// that makes it suitable for binary classification.
-		feedforward.Activation(fns.Sigmoid),
-
-		// backpropagation
-		feedforward.ActivationDerivative(fns.SigmoidDerivative),
-
-		// Learning rate, choose wisely
-		feedforward.LearningRate(0.1),
-	)
-
-	fmt.Println(nn.String())
-
-	inputs := [][]float64{
-		{0, 0, 0},
-		{0, 0, 1},
-		{0, 1, 0},
-		{0, 1, 1},
-		{1, 0, 0},
-		{1, 0, 1},
-		{1, 1, 0},
-		{1, 1, 1},
-	}
-	targets := [][]float64{
-		{0},
-		{1},
-		{1},
-		{1},
-		{1},
-		{1},
-		{1},
-		{0},
+// Build trains a 3 variable XOR function: 1 when an odd number of inputs are 1.
+func Build(ctx context.Context) error {
+	nn, err := gonet.New(gonet.Config{
+		Inputs: 3,
+		Layers: []gonet.Layer{
+			{Size: 16, Activation: gonet.Tanh},
+			// Sigmoid keeps the output between 0 and 1, which suits a yes/no
+			// answer.
+			{Size: 1, Activation: gonet.Sigmoid},
+		},
+		Seed: 1,
+	})
+	if err != nil {
+		return err
 	}
 
-	help.Train(ctx, nn, 100000, inputs, targets)
-
-	for _, input := range inputs {
-		output := nn.Predict(input)
-		fmt.Println(input, "->", output)
+	data := gonet.Dataset{
+		Inputs: [][]float64{
+			{0, 0, 0},
+			{0, 0, 1},
+			{0, 1, 0},
+			{0, 1, 1},
+			{1, 0, 0},
+			{1, 0, 1},
+			{1, 1, 0},
+			{1, 1, 1},
+		},
+		Targets: [][]float64{{0}, {1}, {1}, {0}, {1}, {0}, {0}, {1}},
 	}
+	result, err := nn.Fit(ctx, data, gonet.TrainConfig{
+		Loss:      gonet.BinaryCrossEntropy,
+		Optimizer: gonet.Adam{LearningRate: 0.05},
+		Epochs:    500,
+		Seed:      1,
+		OnEpoch:   example.PrintEvery(100),
+	})
+	if err != nil {
+		return err
+	}
+	fmt.Println("Trained in", result.Duration)
+
+	return example.PrintPredictions(nn, data.Inputs)
 }

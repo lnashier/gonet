@@ -1,0 +1,9 @@
+{
+  "format": "gonet",
+  "version": 1,
+  "inputs": 2,
+  "layers": [
+    {"size": 2, "activation": "relu", "weights": [1, 2, 3, -1], "biases": [0.5, -1]},
+    {"size": 3, "activation": "linear", "weights": [10, 2, 5, -1, 0, 0], "biases": [1, 0, 7]}
+  ]
+}

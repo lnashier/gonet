@@ -1,0 +1,1 @@
+{"format":"gonet","version":3,"inputs":5,"encoder":[{"name":"amount","type":"number","missing":true,"offset":10,"scale":2},{"name":"country","type":"category","missing":true,"categories":["DE","US"]}],"layers":[{"size":1,"activation":"linear","weights":[1,10,100,1000,10000],"biases":[0]}]}

@@ -3,114 +3,60 @@ package xorclassification
 import (
 	"context"
 	"fmt"
+
+	"feedforward/example"
+
 	"github.com/lnashier/gonet"
-	"github.com/lnashier/gonet/feedforward"
-	"github.com/lnashier/gonet/fns"
-	"github.com/lnashier/gonet/help"
-	"time"
 )
 
-func getModel(name string) (*feedforward.Network, bool) {
-	nn, _ := help.LoadFeedforward(
-		name,
-		feedforward.Activation(fns.Sigmoid),
-		feedforward.ActivationDerivative(fns.SigmoidDerivative),
-		feedforward.LearningRate(0.25),
-	)
-	if nn == nil {
-		return feedforward.New(
-			feedforward.Shapes([]int{2, 4, 2}),
-			feedforward.Activation(fns.Sigmoid),
-			feedforward.ActivationDerivative(fns.SigmoidDerivative),
-			feedforward.LearningRate(0.25),
-		), false
+const model = "bin/xorclassification.json"
+
+// Build trains the network to predict the XOR output as one of two classes.
+// There is one output per class: the probability that the input belongs to it.
+// With "1" as argument it continues training a saved model.
+func Build(ctx context.Context, args []string) error {
+	nn, loaded, err := example.LoadOrNew(model, gonet.Config{
+		Inputs: 2,
+		Layers: []gonet.Layer{
+			{Size: 8, Activation: gonet.Tanh},
+			{Size: 2, Activation: gonet.Softmax},
+		},
+		Seed: 1,
+	})
+	if err != nil {
+		return err
 	}
-	return nn, true
-}
 
-func hotEncode(outputSize int, labels []int) [][]float64 {
-	var outputs [][]float64
-	for i := range labels {
-		output := make([]float64, outputSize)
-		output[labels[i]] = 1.0 // One-hot encode the label
-		outputs = append(outputs, output)
-	}
-	return outputs
-}
+	inputs := [][]float64{{0, 0}, {0, 1}, {1, 0}, {1, 1}}
+	labels := []int{0, 1, 1, 0}
 
-func test(ctx context.Context, nn gonet.Network, inputs [][]float64, targets []int) {
-	var correctPredictions int
-	var predictions int
-
-	for i, input := range inputs {
-		select {
-		case <-ctx.Done():
-			return
-		default:
+	if !loaded || len(args) > 0 && args[0] == "1" {
+		data := gonet.Dataset{Inputs: inputs}
+		for _, label := range labels {
+			data.Targets = append(data.Targets, gonet.OneHot(label, 2))
 		}
-
-		prediction := nn.Predict(input)
-		fmt.Println(input, "->", prediction)
-		predictions++
-		output := fns.Argmax(prediction)
-		if output == targets[i] {
-			correctPredictions++
+		result, err := nn.Fit(ctx, data, gonet.TrainConfig{
+			Loss:      gonet.CrossEntropy,
+			Optimizer: gonet.Adam{LearningRate: 0.05},
+			Epochs:    500,
+			Seed:      1,
+			OnEpoch:   example.PrintEvery(100),
+		})
+		if err != nil {
+			return err
+		}
+		fmt.Println("Trained in", result.Duration)
+		if err := nn.SaveFile(model); err != nil {
+			return err
 		}
 	}
 
-	fmt.Printf(
-		"Total Predictions: %d, Correct Predictions: %d, Accuracy: %.2f%%\n",
-		predictions,
-		correctPredictions,
-		(float64(correctPredictions)/float64(predictions))*100,
-	)
-}
-
-// Build trains the network to predict XOR output as two classes 0 and 1.
-// In this modified version, the output size is set to 2 to accommodate the one-hot encoded labels for the XOR.
-// Each output node corresponds to a class, and the output values will represent the probabilities of belonging to each class.
-func Build(ctx context.Context, args []string) {
-	name := "bin/xorclassification"
-
-	nn, loaded := getModel(name)
-
-	fmt.Println("Loaded", loaded)
-	fmt.Println(nn.String())
-
-	if !loaded {
-		if err := help.Save(fmt.Sprintf("%s-random-%s", name, time.Now().Format("060402150405")), nn); err != nil {
-			panic(err)
-		}
+	outputs, err := nn.PredictBatch(inputs)
+	if err != nil {
+		return err
 	}
-
-	var inputs = [][]float64{
-		{0, 0},
-		{0, 1},
-		{1, 0},
-		{1, 1},
+	for i, output := range outputs {
+		fmt.Printf("%v -> %.4f, class %d, want %d\n", inputs[i], output, gonet.Argmax(output), labels[i])
 	}
-
-	var labels = []int{
-		0, // Class 0: [1, 0]
-		1, // Class 1: [0, 1]
-		1, // Class 1: [0, 1]
-		0, // Class 0: [1, 0]
-	}
-
-	targets := hotEncode(2, labels)
-
-	// resuming training or not trained
-	if (len(args) > 0 && args[0] == "1") || !loaded {
-		fmt.Println("Testing on training-data before (re)training")
-		test(ctx, nn, inputs, labels)
-
-		help.Train(ctx, nn, 10000, inputs, targets, help.EchoStatsEvery(5*time.Second), help.LossFunc(fns.LogLoss))
-
-		if err := help.Save(name, nn); err != nil {
-			panic(err)
-		}
-	}
-
-	fmt.Println("Testing on training-data after (re)training")
-	test(ctx, nn, inputs, labels)
+	return nil
 }
