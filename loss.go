@@ -153,10 +153,5 @@ func (nn *Network) Evaluate(data Dataset, loss Loss) (float64, error) {
 	if err := nn.checkData(data, loss); err != nil {
 		return 0, fmt.Errorf("gonet: %w", err)
 	}
-	p := newPass(nn)
-	total := 0.0
-	for i, input := range data.Inputs {
-		total += p.forward(input, data.Targets[i], loss)
-	}
-	return total / float64(len(data.Inputs)), nil
+	return newPass(nn).averageLoss(data, loss), nil
 }

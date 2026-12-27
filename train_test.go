@@ -145,7 +145,7 @@ func TestFitReportsEpochs(t *testing.T) {
 		Loss: BinaryCrossEntropy, Optimizer: Adam{}, Epochs: 3,
 		OnEpoch: func(e Epoch) { numbers = append(numbers, e.Number) },
 	})
-	if !slices.Equal(numbers, []int{1, 2, 3}) || result.Epochs != 3 || result.Duration <= 0 {
+	if !slices.Equal(numbers, []int{1, 2, 3}) || result.Epochs != 3 || result.BestEpoch != 3 || result.StoppedEarly || result.Duration <= 0 {
 		t.Errorf("epochs = %v, result = %+v", numbers, result)
 	}
 }
@@ -263,6 +263,8 @@ func TestFitRejectsInvalidConfig(t *testing.T) {
 		"NaN adam rate":      func(c *TrainConfig) { c.Optimizer = Adam{LearningRate: math.NaN()} },
 		"beta1 of 1":         func(c *TrainConfig) { c.Optimizer = Adam{Beta1: 1} },
 		"negative beta2":     func(c *TrainConfig) { c.Optimizer = Adam{Beta2: -0.5} },
+		"negative patience":  func(c *TrainConfig) { c.Patience = -1; c.Validation = &xor },
+		"lone patience":      func(c *TrainConfig) { c.Patience = 3 },
 		"negative epsilon":   func(c *TrainConfig) { c.Optimizer = Adam{Epsilon: -1} },
 	}
 	nn := mustNew(t, Config{Inputs: 2, Layers: []Layer{{1, Sigmoid}}, Seed: 1})

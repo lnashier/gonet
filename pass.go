@@ -37,6 +37,15 @@ func (p *pass) forward(input, target []float64, loss Loss) float64 {
 	return loss.measure(p.sums, output, target)
 }
 
+// averageLoss predicts every sample in data and returns the average loss.
+func (p *pass) averageLoss(data Dataset, loss Loss) float64 {
+	total := 0.0
+	for i, input := range data.Inputs {
+		total += p.forward(input, data.Targets[i], loss)
+	}
+	return total / float64(len(data.Inputs))
+}
+
 // backward adds the gradient of the loss, times scale, to grads. The sample
 // must be the one last given to forward. grads is laid out like params.
 func (p *pass) backward(input, target []float64, loss Loss, scale float64, grads [][]float64) {
@@ -87,6 +96,13 @@ func zerosLike(params [][]float64) [][]float64 {
 		zeros[i] = make([]float64, len(params[i]))
 	}
 	return zeros
+}
+
+// copyParams copies src to dst, which must have the same lengths.
+func copyParams(dst, src [][]float64) {
+	for i := range src {
+		copy(dst[i], src[i])
+	}
 }
 
 // addScaled adds x times scale to dst, which must have the same length.

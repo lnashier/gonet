@@ -2,6 +2,7 @@ package gonet
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"math"
 	"math/rand/v2"
@@ -12,13 +13,21 @@ const defaultBatchSize = 32
 
 // TrainConfig describes how to train a network.
 type TrainConfig struct {
-	Loss      Loss        // required
-	Optimizer Optimizer   // required
-	Epochs    int         // passes over the data; required
-	BatchSize int         // samples per weight update; 0 means 32
-	NoShuffle bool        // keep the data in order, for example for debugging
-	Seed      uint64      // for shuffling; 0 picks a random seed
-	OnEpoch   func(Epoch) // called after each epoch, if set
+	Loss      Loss      // required
+	Optimizer Optimizer // required
+	Epochs    int       // passes over the data; required
+	BatchSize int       // samples per weight update; 0 means 32
+	NoShuffle bool      // keep the data in order, for example for debugging
+	Seed      uint64    // for shuffling; 0 picks a random seed
+
+	// Validation is data to measure the network on after each epoch, but not
+	// to train on. When set, Fit keeps the weights of the best epoch.
+	Validation *Dataset
+	// Patience stops training after this many epochs in a row without a lower
+	// validation loss. 0 is off.
+	Patience int
+
+	OnEpoch func(Epoch) // called after each epoch, if set
 }
 
 func (cfg TrainConfig) check(output Activation) error {
@@ -37,27 +46,40 @@ func (cfg TrainConfig) check(output Activation) error {
 	if cfg.BatchSize < 0 {
 		return fmt.Errorf("%w: BatchSize is %d, must not be negative", ErrConfig, cfg.BatchSize)
 	}
+	if cfg.Patience < 0 {
+		return fmt.Errorf("%w: Patience is %d, must not be negative", ErrConfig, cfg.Patience)
+	}
+	if cfg.Patience > 0 && cfg.Validation == nil {
+		return fmt.Errorf("%w: Patience requires Validation", ErrConfig)
+	}
 	return nil
 }
 
 // Epoch reports on one pass over the training data.
 type Epoch struct {
-	Number    int     // starts at 1
-	TrainLoss float64 // average over the epoch, measured while the weights change
-	Duration  time.Duration
+	Number         int     // starts at 1
+	TrainLoss      float64 // average over the epoch, measured while the weights change
+	ValidationLoss float64 // NaN without validation data
+	Duration       time.Duration
 }
 
 // Result reports on a call to Fit.
 type Result struct {
-	Epochs   int // completed epochs
-	Duration time.Duration
+	Epochs       int  // completed epochs
+	BestEpoch    int  // the epoch whose weights were kept; the last one without validation data
+	StoppedEarly bool // Patience ran out
+	Duration     time.Duration
 }
 
 // Fit trains the network on data. Calling it again continues from the current
 // weights. The network must not be used by anything else until Fit returns.
 //
-// When ctx is done, Fit stops after the current batch, keeps what the network
-// has learned and returns ctx.Err(). If training diverges, it restores the
+// With validation data, the network ends up with the weights of the epoch that
+// had the lowest validation loss.
+//
+// When ctx is done, Fit stops after the current batch and returns ctx.Err().
+// The network keeps the weights of the best epoch, or the current weights if
+// there is no validation data or no epoch was completed. If training diverges, it restores the
 // weights from before the call and returns ErrDiverged; a lower learning rate
 // usually helps.
 func (nn *Network) Fit(ctx context.Context, data Dataset, cfg TrainConfig) (Result, error) {
@@ -69,27 +91,75 @@ func (nn *Network) Fit(ctx context.Context, data Dataset, cfg TrainConfig) (Resu
 		return Result{}, fmt.Errorf("gonet: %w", err)
 	}
 
-	before := nn.Clone()
-	t := newTrainer(nn, data, cfg)
-	var result Result
-	for number := 1; number <= cfg.Epochs; number++ {
-		epochStart := time.Now()
-		loss, err := t.epoch(ctx)
-		if err != nil {
-			result.Duration = time.Since(start)
-			return result, err
-		}
-		if !finite(loss) || !nn.finite() {
-			nn.layers = before.layers
-			result.Duration = time.Since(start)
-			return result, fmt.Errorf("gonet: %w in epoch %d", ErrDiverged, number)
-		}
-		result.Epochs = number
-		if cfg.OnEpoch != nil {
-			cfg.OnEpoch(Epoch{Number: number, TrainLoss: loss, Duration: time.Since(epochStart)})
+	if cfg.Validation != nil {
+		if err := nn.checkData(*cfg.Validation, cfg.Loss); err != nil {
+			return Result{}, fmt.Errorf("gonet: validation: %w", err)
 		}
 	}
+
+	params := nn.params()
+	before := zerosLike(params)
+	copyParams(before, params)
+
+	result, err := nn.fit(ctx, data, cfg)
+	if errors.Is(err, ErrDiverged) {
+		copyParams(params, before)
+	}
 	result.Duration = time.Since(start)
+	return result, err
+}
+
+func (nn *Network) fit(ctx context.Context, data Dataset, cfg TrainConfig) (Result, error) {
+	var (
+		result   Result
+		t        = newTrainer(nn, data, cfg)
+		params   = nn.params()
+		best     [][]float64 // the weights of result.BestEpoch
+		bestLoss = math.Inf(1)
+	)
+	if cfg.Validation != nil {
+		best = zerosLike(params)
+		defer func() {
+			if result.BestEpoch > 0 {
+				copyParams(params, best)
+			}
+		}()
+	}
+
+	for number := 1; number <= cfg.Epochs; number++ {
+		start := time.Now()
+		trainLoss, err := t.epoch(ctx)
+		if err != nil {
+			return result, err
+		}
+		validationLoss := math.NaN()
+		if cfg.Validation != nil {
+			validationLoss = t.pass.averageLoss(*cfg.Validation, cfg.Loss)
+		}
+		if !finite(trainLoss) || !nn.finite() || cfg.Validation != nil && !finite(validationLoss) {
+			return Result{Epochs: result.Epochs}, fmt.Errorf("gonet: %w in epoch %d", ErrDiverged, number)
+		}
+
+		result.Epochs = number
+		if cfg.Validation == nil {
+			result.BestEpoch = number
+		} else if validationLoss < bestLoss {
+			result.BestEpoch, bestLoss = number, validationLoss
+			copyParams(best, params)
+		}
+		if cfg.OnEpoch != nil {
+			cfg.OnEpoch(Epoch{
+				Number:         number,
+				TrainLoss:      trainLoss,
+				ValidationLoss: validationLoss,
+				Duration:       time.Since(start),
+			})
+		}
+		if cfg.Patience > 0 && number-result.BestEpoch >= cfg.Patience {
+			result.StoppedEarly = true
+			break
+		}
+	}
 	return result, nil
 }
 

@@ -1,6 +1,6 @@
 module feedforward
 
-go 1.22.0
+go 1.27.0
 
 replace github.com/lnashier/gonet => ../..
 

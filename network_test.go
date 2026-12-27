@@ -202,16 +202,14 @@ func TestPredictConcurrently(t *testing.T) {
 	want := mustPredict(t, nn, 1, 2)
 	var wg sync.WaitGroup
 	for range 8 {
-		wg.Add(1)
-		go func() {
-			defer wg.Done()
+		wg.Go(func() {
 			for range 100 {
 				if got, err := nn.Predict([]float64{1, 2}); err != nil || !slices.Equal(got, want) {
 					t.Errorf("Predict = %v, %v, want %v", got, err, want)
 					return
 				}
 			}
-		}()
+		})
 	}
 	wg.Wait()
 }
