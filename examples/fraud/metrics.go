@@ -22,17 +22,30 @@ func byScore(scores []float64) []int {
 // for random scores. Equal scores count as one step, as in scikit-learn. It
 // is 0 if there are no frauds.
 func averagePrecision(scores []float64, frauds []bool) float64 {
-	order := byScore(scores)
-	sum, found := 0.0, 0
+	counts := make([]int, len(scores))
+	for i := range counts {
+		counts[i] = 1
+	}
+	return countedAveragePrecision(scores, frauds, byScore(scores), counts)
+}
+
+// countedAveragePrecision is averagePrecision for data in which transaction i
+// occurs counts[i] times. The order must be the result of byScore.
+func countedAveragePrecision(scores []float64, frauds []bool, order, counts []int) float64 {
+	sum, found, seen := 0.0, 0, 0
 	for start := 0; start < len(order); {
 		end, before := start, found
 		for end < len(order) && scores[order[end]] == scores[order[start]] {
-			if frauds[order[end]] {
-				found++
+			i := order[end]
+			seen += counts[i]
+			if frauds[i] {
+				found += counts[i]
 			}
 			end++
 		}
-		sum += float64(found-before) * float64(found) / float64(end)
+		if found > before {
+			sum += float64(found-before) * float64(found) / float64(seen)
+		}
 		start = end
 	}
 	if found == 0 {

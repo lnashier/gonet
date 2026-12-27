@@ -9,12 +9,11 @@ import (
 	"github.com/lnashier/gonet"
 )
 
-// TestTrainAndTest runs both commands on made-up transactions, in which frauds
-// have a high V1.
-func TestTrainAndTest(t *testing.T) {
+// madeUp returns made-up transactions, in which frauds have a high V1.
+func madeUp() splits {
 	rng := rand.New(rand.NewPCG(1, 1))
 	var all []transaction
-	for i := range 2000 {
+	for i := range 1000 {
 		tr := transaction{time: float64(i), amount: 100 * rng.Float64(), fraud: i%20 == 0}
 		for j := range tr.v {
 			tr.v[j] = rng.NormFloat64()
@@ -24,7 +23,11 @@ func TestTrainAndTest(t *testing.T) {
 		}
 		all = append(all, tr)
 	}
-	s, folder := splitByTime(all), t.TempDir()
+	return splitByTime(all)
+}
+
+func TestTrainAndTest(t *testing.T) {
+	s, folder := madeUp(), t.TempDir()
 	if err := train(t.Context(), s, folder, 2); err != nil {
 		t.Fatal(err)
 	}

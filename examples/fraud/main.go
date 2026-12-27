@@ -1,5 +1,6 @@
 // Command fraud trains networks to recognize fraudulent credit card
-// transactions, and measures how well they do on newer ones.
+// transactions, and measures how well they do on newer ones. It also compares
+// them with the scikit-learn models in compare.py.
 package main
 
 import (
@@ -28,11 +29,11 @@ func main() {
 
 func run(ctx context.Context, args []string) error {
 	if len(args) == 0 {
-		return errors.New("which command? One of: train, test")
+		return errors.New("which command? One of: train, test, export, compare")
 	}
 	flags := flag.NewFlagSet(args[0], flag.ContinueOnError)
 	data := flags.String("data", "bin/creditcard.arff", "the dataset")
-	models := flags.String("models", "bin", "folder for the trained models")
+	models := flags.String("models", "bin", "folder for trained models, exported data and scores")
 	seeds := flags.Int("seeds", 1, "number of networks, each with its own seed")
 
 	var command func(splits) error
@@ -41,8 +42,12 @@ func run(ctx context.Context, args []string) error {
 		command = func(s splits) error { return train(ctx, s, *models, *seeds) }
 	case "test":
 		command = func(s splits) error { return test(s, *models, *seeds) }
+	case "export":
+		command = func(s splits) error { return export(s, *models) }
+	case "compare":
+		command = func(s splits) error { return compare(s, *models, *seeds) }
 	default:
-		return fmt.Errorf("unknown command %q, want train or test", args[0])
+		return fmt.Errorf("unknown command %q, want train, test, export or compare", args[0])
 	}
 	if err := flags.Parse(args[1:]); errors.Is(err, flag.ErrHelp) {
 		return nil
