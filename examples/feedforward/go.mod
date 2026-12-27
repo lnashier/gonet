@@ -2,7 +2,7 @@ module feedforward
 
 go 1.22.0
 
-replace github.com/lnashier/gonet => ../../../gonet
+replace github.com/lnashier/gonet => ../..
 
 require (
 	github.com/lnashier/goarc v0.8.0

@@ -96,6 +96,7 @@ if err := nn.Save(w); err != nil {
 }
 
 // Alternatively, you can call help.Save, specifying a file name (which can include a file path).
+// Missing folders are created.
 if err := help.Save("bin/my-model", nn); err != nil {
     // do something with error
 }

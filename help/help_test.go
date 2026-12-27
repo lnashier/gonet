@@ -61,7 +61,7 @@ func TestTrainCancel(t *testing.T) {
 
 func TestSaveLoad(t *testing.T) {
 	nn := newNetwork()
-	name := filepath.Join(t.TempDir(), "model")
+	name := filepath.Join(t.TempDir(), "new", "dir", "model")
 	if err := Save(name, nn); err != nil {
 		t.Fatal(err)
 	}
@@ -72,7 +72,8 @@ func TestSaveLoad(t *testing.T) {
 	if got, want := loaded.Predict(inputs[1])[0], nn.Predict(inputs[1])[0]; got != want {
 		t.Errorf("Predict = %v, want %v", got, want)
 	}
-	if err := Save(filepath.Join(t.TempDir(), "missing", "model"), nn); err == nil {
-		t.Error("Save to a missing directory succeeded, want an error")
+	// The parent of this path is a file, not a directory.
+	if err := Save(filepath.Join(name, "model"), nn); err == nil {
+		t.Error("Save below a file succeeded, want an error")
 	}
 }
