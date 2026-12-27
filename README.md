@@ -25,7 +25,7 @@ output, err := nn.PredictRecord(gonet.Record{"amount": 80, "country": "DE"})
 ## Where gonet shines
 
 - **Predictions inside a request.** There is no network call and no second process. Our
-  [fraud network](examples/fraud/README.md#results) scores a transaction in 0.6 µs on an Apple M1 Max.
+  [fraud network](examples/fraud/README.md#results) scores a transaction in 0.5 µs on an Apple M1 Max.
 - **Simple deployment.** gonet is plain Go without cgo, so your service stays a single binary that cross-compiles.
 - **Preprocessing that can't drift.** Scaling and the encoding of categories are saved with the network. Your service
   passes in raw values, and they are always prepared the way they were in training.
@@ -305,6 +305,8 @@ subtract a fixed start time before you train.
   `ErrShape` and `ErrValue` mean that the data is wrong, so a service can answer those with status 400.
 - **CPU:** `Fit`, `Evaluate` and `PredictBatch` use several cores when there is enough work, up to `GOMAXPROCS`.
   `Predict` and `PredictRecord` use one.
+- **Vector instructions:** on ARM64, and on x86-64 with AVX2, the innermost loops are written in Go assembly. This needs
+  no cgo, and does not change any result. Build with `-tags purego` to use ordinary Go everywhere.
 - **Logs:** gonet prints nothing. Use `OnEpoch` to follow the training.
 
 The [fraud example](examples/fraud/README.md#score-a-transaction) has a small HTTP service that shows these together.

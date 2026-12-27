@@ -45,6 +45,8 @@ go test -run '^$' -bench . -benchmem .
 
 - **Same seed, same network.** The number of CPU cores must not change any result, not even by rounding.
   `TestCoresDoNotChangeResults` checks this.
+- **Assembly gives the same results as Go.** Each loop in `kernels_*.s` has a version in ordinary Go, and `TestKernels`
+  compares them to the last bit. Run the tests with `-tags purego` as well.
 - **Old model files stay readable.** Never change the files in `testdata/`. A change that older versions of gonet would
   misread needs a new version of the file format, with its own sample file and test.
 - **Errors instead of surprises.** Invalid settings or data return an error that wraps one of the variables in

@@ -184,6 +184,7 @@ style.
 ## Next
 
 1. ~~Step 1.~~ Done.
-2. Fast loops in `gonet` for ARM64 and x86-64, with exactly the same results as ordinary Go.
+2. ~~Fast loops in `gonet` for ARM64 and x86-64.~~ Done. A large network now predicts in 13 µs instead of 22 µs on an Apple
+   M1 Max, with exactly the same results.
 3. Start `gonet/onnx` with one model family, language models of BERT size, and publish each comparison with `onnxruntime`.
    Add image models next. GPUs come later, if they can be used without dependencies.

@@ -239,15 +239,7 @@ func addProducts(dst, weights, deltas []float64) {
 // reading and writing dst, and gives exactly the same result as one by one.
 func addAllScaled(dst, scales []float64, xs [][]float64) {
 	for len(xs) >= 4 {
-		s0, s1, s2, s3 := scales[0], scales[1], scales[2], scales[3]
-		x0, x1, x2, x3 := xs[0][:len(dst)], xs[1][:len(dst)], xs[2][:len(dst)], xs[3][:len(dst)]
-		for i, v := range dst {
-			v += s0 * x0[i]
-			v += s1 * x1[i]
-			v += s2 * x2[i]
-			v += s3 * x3[i]
-			dst[i] = v
-		}
+		addFour(dst, (*[4]float64)(scales), xs[0], xs[1], xs[2], xs[3])
 		scales, xs = scales[4:], xs[4:]
 	}
 	for i, x := range xs {

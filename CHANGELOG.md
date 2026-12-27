@@ -10,6 +10,11 @@ This file lists the changes that matter to users of gonet. Until v1.0, a new min
 - `Network.WithOutput` adds the last activation that many PyTorch models leave out.
 - `ErrUnsupported`, for ONNX models that gonet cannot represent.
 
+### Changed
+
+- Training and prediction use vector instructions on ARM64, and on x86-64 with AVX2. On an Apple M1 Max, a large network
+  predicts in 13 µs instead of 22 µs. The results are the same. The build tag `purego` turns this off.
+
 ## v0.1.0 (2026-12-27)
 
 This version replaces the whole API of v0.0.1. See

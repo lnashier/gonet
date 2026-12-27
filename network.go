@@ -273,14 +273,9 @@ func (l *layer) forward(output, input []float64) {
 
 // sum writes each node's weighted sum of input, before activation, to sums.
 func (l *layer) sum(sums, input []float64) {
-	n := len(input)
-	i := 0
-	for ; i+1 < len(l.biases); i += 2 {
-		a, b := dot2(l.weights[i*n:(i+1)*n], l.weights[(i+1)*n:(i+2)*n], input)
-		sums[i], sums[i+1] = l.biases[i]+a, l.biases[i+1]+b
-	}
-	if i < len(l.biases) {
-		sums[i] = l.biases[i] + dot(l.weights[i*n:], input)
+	sumRows(sums, l.weights, input)
+	for i, bias := range l.biases {
+		sums[i] = bias + sums[i]
 	}
 }
 

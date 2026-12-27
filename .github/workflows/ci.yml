@@ -9,7 +9,11 @@ permissions:
 
 jobs:
   test:
-    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, ubuntu-24.04-arm] # x86-64 and ARM64
+    runs-on: ${{ matrix.os }}
     env:
       GOTOOLCHAIN: local
     steps:
@@ -24,6 +28,12 @@ jobs:
         run: go vet ./...
       - name: Test
         run: go test -race ./...
+      - name: Test without assembly
+        run: go test -tags purego ./...
+      - name: Compare speed with and without assembly
+        run: |
+          go test -run '^$' -bench . -benchtime 0.3s .
+          go test -run '^$' -bench . -benchtime 0.3s -tags purego .
       - name: Vet examples
         working-directory: examples/feedforward
         run: go vet ./...

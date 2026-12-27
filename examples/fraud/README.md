@@ -51,7 +51,7 @@ this on the validation data only, with 10 networks each, and did not use it:
 
 |                                | Training | Scoring one transaction |
 |--------------------------------|----------|-------------------------|
-| gonet                          | 2 s      | 0.6 µs                  |
+| gonet                          | 2 s      | 0.5 µs                  |
 | scikit-learn network           | 2 s      | 85 µs                   |
 | scikit-learn logistic regression | 0.1 s  | 85 µs                   |
 | scikit-learn gradient boosting | 2 s      | 5,000 µs                |
