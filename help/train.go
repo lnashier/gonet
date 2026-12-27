@@ -3,7 +3,6 @@ package help
 import (
 	"context"
 	"fmt"
-	"github.com/lnashier/gonet"
 	"github.com/lnashier/gonet/fns"
 	"github.com/lnashier/gonet/stats"
 	"sync"
@@ -14,7 +13,7 @@ import (
 // Train trains the network, printing progress along the way. If ctx is done
 // before all epochs have run, it stops after the current epoch and returns
 // ctx.Err(); the network keeps what it has learned so far.
-func Train(ctx context.Context, nn gonet.Network, epochs int, inputs, targets [][]float64, opt ...TrainingOpt) error {
+func Train(ctx context.Context, nn Network, epochs int, inputs, targets [][]float64, opt ...TrainingOpt) error {
 	opts := defaultTrainingOpts
 	opts.apply(opt)
 

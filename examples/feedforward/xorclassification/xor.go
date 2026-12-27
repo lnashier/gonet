@@ -3,7 +3,6 @@ package xorclassification
 import (
 	"context"
 	"fmt"
-	"github.com/lnashier/gonet"
 	"github.com/lnashier/gonet/feedforward"
 	"github.com/lnashier/gonet/fns"
 	"github.com/lnashier/gonet/help"
@@ -38,7 +37,7 @@ func hotEncode(outputSize int, labels []int) [][]float64 {
 	return outputs
 }
 
-func test(ctx context.Context, nn gonet.Network, inputs [][]float64, targets []int) {
+func test(ctx context.Context, nn help.Network, inputs [][]float64, targets []int) {
 	var correctPredictions int
 	var predictions int
 

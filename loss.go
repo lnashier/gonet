@@ -1,0 +1,162 @@
+package gonet
+
+import (
+	"fmt"
+	"math"
+)
+
+// Loss measures how far predictions are from their targets. Training
+// minimizes it.
+type Loss string
+
+const (
+	// MeanSquaredError is for regression. It works with every output
+	// activation except Softmax.
+	MeanSquaredError Loss = "mse"
+	// BinaryCrossEntropy is for independent yes/no outputs, with targets from
+	// 0 to 1. The output activation must be Sigmoid.
+	BinaryCrossEntropy Loss = "binary_cross_entropy"
+	// CrossEntropy is for choosing one class out of many, with targets that
+	// add up to 1. The output activation must be Softmax.
+	CrossEntropy Loss = "cross_entropy"
+)
+
+// check returns an error if the loss does not fit the output activation.
+func (l Loss) check(output Activation) error {
+	ok := false
+	switch l {
+	case MeanSquaredError:
+		ok = output != Softmax
+	case BinaryCrossEntropy:
+		ok = output == Sigmoid
+	case CrossEntropy:
+		ok = output == Softmax
+	default:
+		return fmt.Errorf("%w: unknown loss %q", ErrConfig, l)
+	}
+	if !ok {
+		return fmt.Errorf("%w: loss %q does not work with output activation %q", ErrConfig, l, output)
+	}
+	return nil
+}
+
+func (l Loss) checkTarget(target []float64) error {
+	total := 0.0
+	for i, t := range target {
+		if math.IsNaN(t) || math.IsInf(t, 0) {
+			return fmt.Errorf("%w: value %d is %v", ErrValue, i, t)
+		}
+		if l != MeanSquaredError && (t < 0 || t > 1) {
+			return fmt.Errorf("%w: value %d is %v, must be from 0 to 1", ErrValue, i, t)
+		}
+		total += t
+	}
+	if l == CrossEntropy && math.Abs(total-1) > 1e-6 {
+		return fmt.Errorf("%w: values add up to %v, must add up to 1", ErrValue, total)
+	}
+	return nil
+}
+
+// measure returns the loss of one sample. The cross-entropies are computed
+// from sums, the output layer's values before activation, because the logarithm
+// of an output that was rounded to 0 is infinite.
+func (l Loss) measure(sums, output, target []float64) float64 {
+	loss := 0.0
+	switch l {
+	case MeanSquaredError:
+		for i, t := range target {
+			loss += (output[i] - t) * (output[i] - t)
+		}
+		loss /= float64(len(target))
+	case BinaryCrossEntropy:
+		for i, t := range target {
+			s := sums[i]
+			loss += max(s, 0) - s*t + math.Log1p(math.Exp(-math.Abs(s)))
+		}
+		loss /= float64(len(target))
+	case CrossEntropy:
+		largest := math.Inf(-1)
+		for _, s := range sums {
+			largest = max(largest, s)
+		}
+		total := 0.0
+		for _, s := range sums {
+			total += math.Exp(s - largest)
+		}
+		logTotal := math.Log(total)
+		for i, t := range target {
+			loss += t * (largest - sums[i] + logTotal)
+		}
+	}
+	return loss
+}
+
+// gradient writes the derivative of the sample's loss with respect to each of
+// the output layer's sums to delta.
+func (l Loss) gradient(delta, output, target []float64, activation Activation) {
+	n := float64(len(target))
+	switch l {
+	case MeanSquaredError:
+		for i, t := range target {
+			delta[i] = 2 * (output[i] - t) / n
+		}
+		activation.chain(delta, output)
+	case BinaryCrossEntropy:
+		for i, t := range target {
+			delta[i] = (output[i] - t) / n
+		}
+	case CrossEntropy:
+		for i, t := range target {
+			delta[i] = output[i] - t
+		}
+	}
+}
+
+// Dataset holds samples: Targets[i] is the wanted output for Inputs[i].
+type Dataset struct {
+	Inputs  [][]float64
+	Targets [][]float64
+}
+
+func (nn *Network) checkData(data Dataset, loss Loss) error {
+	if len(data.Inputs) != len(data.Targets) {
+		return fmt.Errorf("%w: got %d inputs but %d targets", ErrShape, len(data.Inputs), len(data.Targets))
+	}
+	if len(data.Inputs) == 0 {
+		return fmt.Errorf("%w: no samples", ErrShape)
+	}
+	outputs := len(nn.output().biases)
+	for i, input := range data.Inputs {
+		if err := nn.checkInput(input); err != nil {
+			return fmt.Errorf("input %d: %w", i, err)
+		}
+		target := data.Targets[i]
+		if len(target) != outputs {
+			return fmt.Errorf("target %d: %w: got %d values, want %d", i, ErrShape, len(target), outputs)
+		}
+		if err := loss.checkTarget(target); err != nil {
+			return fmt.Errorf("target %d: %w", i, err)
+		}
+	}
+	return nil
+}
+
+func (nn *Network) output() *layer {
+	return &nn.layers[len(nn.layers)-1]
+}
+
+// Evaluate returns the average loss of the network's predictions for data.
+func (nn *Network) Evaluate(data Dataset, loss Loss) (float64, error) {
+	if err := loss.check(nn.output().activation); err != nil {
+		return 0, fmt.Errorf("gonet: %w", err)
+	}
+	if err := nn.checkData(data, loss); err != nil {
+		return 0, fmt.Errorf("gonet: %w", err)
+	}
+	p := newPass(nn)
+	total := 0.0
+	for i, input := range data.Inputs {
+		total += p.forward(input, data.Targets[i], loss)
+	}
+	return total / float64(len(data.Inputs)), nil
+}

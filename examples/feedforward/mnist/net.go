@@ -3,7 +3,6 @@ package mnist
 import (
 	"context"
 	"fmt"
-	"github.com/lnashier/gonet"
 	"github.com/lnashier/gonet/feedforward"
 	"github.com/lnashier/gonet/fns"
 	"github.com/lnashier/gonet/help"
@@ -28,7 +27,7 @@ func getModel(name string) (*feedforward.Network, bool) {
 	return nn, true
 }
 
-func test(ctx context.Context, nn gonet.Network, inputs [][][]uint8, targets []uint8) {
+func test(ctx context.Context, nn help.Network, inputs [][][]uint8, targets []uint8) {
 	var correctPredictions int
 	var predictions int
 

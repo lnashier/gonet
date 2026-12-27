@@ -1,16 +1,191 @@
+// Package gonet trains small feedforward neural networks and runs them inside
+// Go programs, without cgo or other dependencies.
 package gonet
 
 import (
-	"github.com/lnashier/gonet/stats"
-	"io"
-	"time"
+	"fmt"
+	"math"
+	"math/rand/v2"
+	"slices"
 )
 
-type Network interface {
-	Train(epochs int, inputs, outputs [][]float64, callback func(int) bool)
-	Predict(inputs []float64) []float64
-	TrainingDuration() time.Duration
-	EpochStats(epoch int) stats.Epoch
-	Save(w io.Writer) error
-	String() string
+// maxParams limits the weights and biases of a network to 1 GB of memory.
+const maxParams = 1 << 27
+
+// Layer describes one layer of a network.
+type Layer struct {
+	Size       int
+	Activation Activation // required
+}
+
+// Config describes a network.
+type Config struct {
+	Inputs int     // values in one input
+	Layers []Layer // hidden layers, then the output layer
+	Seed   uint64  // for the starting weights; 0 picks a random seed
+}
+
+func (cfg Config) validate() error {
+	if cfg.Inputs <= 0 {
+		return fmt.Errorf("gonet: %w: Inputs is %d, must be positive", ErrConfig, cfg.Inputs)
+	}
+	if len(cfg.Layers) == 0 {
+		return fmt.Errorf("gonet: %w: no layers", ErrConfig)
+	}
+	params, inputs := 0, cfg.Inputs
+	for i, l := range cfg.Layers {
+		if l.Size <= 0 {
+			return fmt.Errorf("gonet: %w: layer %d: Size is %d, must be positive", ErrConfig, i, l.Size)
+		}
+		if !l.Activation.valid() {
+			return fmt.Errorf("gonet: %w: layer %d: unknown activation %q", ErrConfig, i, l.Activation)
+		}
+		if l.Activation == Softmax && i != len(cfg.Layers)-1 {
+			return fmt.Errorf("gonet: %w: layer %d: softmax is only for the output layer", ErrConfig, i)
+		}
+		// Each node has a weight per input and a bias. Dividing avoids overflow.
+		if inputs >= maxParams || l.Size > (maxParams-params)/(inputs+1) {
+			return fmt.Errorf("gonet: %w: more than %d weights and biases", ErrConfig, maxParams)
+		}
+		params += l.Size * (inputs + 1)
+		inputs = l.Size
+	}
+	return nil
+}
+
+// Network is a feedforward neural network. Any number of goroutines may
+// predict with it at the same time.
+type Network struct {
+	inputs int
+	layers []layer
+}
+
+type layer struct {
+	activation Activation
+	weights    []float64 // one node after another, each with a weight per input
+	biases     []float64 // one per node
+}
+
+// New creates a network with random starting weights.
+func New(cfg Config) (*Network, error) {
+	if err := cfg.validate(); err != nil {
+		return nil, err
+	}
+
+	seed := cfg.Seed
+	if seed == 0 {
+		seed = rand.Uint64()
+	}
+	rng := rand.New(rand.NewPCG(seed, 0))
+
+	nn := &Network{inputs: cfg.Inputs, layers: make([]layer, len(cfg.Layers))}
+	inputs := cfg.Inputs
+	for i, l := range cfg.Layers {
+		nn.layers[i] = newLayer(inputs, l, rng)
+		inputs = l.Size
+	}
+	return nn, nil
+}
+
+func newLayer(inputs int, cfg Layer, rng *rand.Rand) layer {
+	l := layer{
+		activation: cfg.Activation,
+		weights:    make([]float64, inputs*cfg.Size),
+		biases:     make([]float64, cfg.Size),
+	}
+	// Glorot initialization, or He for ReLU: weights are uniform in
+	// [-limit, limit), sized to keep the signal's scale from layer to layer.
+	limit := math.Sqrt(6 / float64(inputs+cfg.Size))
+	if cfg.Activation == ReLU {
+		limit = math.Sqrt(6 / float64(inputs))
+	}
+	for i := range l.weights {
+		l.weights[i] = (2*rng.Float64() - 1) * limit
+	}
+	return l
+}
+
+// Predict returns the network's output for one input.
+func (nn *Network) Predict(input []float64) ([]float64, error) {
+	if err := nn.checkInput(input); err != nil {
+		return nil, fmt.Errorf("gonet: %w", err)
+	}
+	return nn.predict(input), nil
+}
+
+// PredictBatch returns the network's output for each input. If any input is
+// invalid it returns an error and no outputs.
+func (nn *Network) PredictBatch(inputs [][]float64) ([][]float64, error) {
+	for i, input := range inputs {
+		if err := nn.checkInput(input); err != nil {
+			return nil, fmt.Errorf("gonet: input %d: %w", i, err)
+		}
+	}
+	outputs := make([][]float64, len(inputs))
+	for i, input := range inputs {
+		outputs[i] = nn.predict(input)
+	}
+	return outputs, nil
+}
+
+// Clone returns an independent copy of the network.
+func (nn *Network) Clone() *Network {
+	c := &Network{inputs: nn.inputs, layers: slices.Clone(nn.layers)}
+	for i := range c.layers {
+		c.layers[i].weights = slices.Clone(c.layers[i].weights)
+		c.layers[i].biases = slices.Clone(c.layers[i].biases)
+	}
+	return c
+}
+
+func (nn *Network) checkInput(input []float64) error {
+	if len(input) != nn.inputs {
+		return fmt.Errorf("%w: got %d values, want %d", ErrShape, len(input), nn.inputs)
+	}
+	for i, x := range input {
+		if math.IsNaN(x) || math.IsInf(x, 0) {
+			return fmt.Errorf("%w: value %d is %v", ErrValue, i, x)
+		}
+	}
+	return nil
+}
+
+func (nn *Network) predict(input []float64) []float64 {
+	for i := range nn.layers {
+		output := make([]float64, len(nn.layers[i].biases))
+		nn.layers[i].forward(output, input)
+		input = output
+	}
+	return input
+}
+
+// forward writes the layer's output for input to output.
+func (l *layer) forward(output, input []float64) {
+	l.sum(output, input)
+	l.activation.apply(output)
+}
+
+// sum writes each node's weighted sum of input, before activation, to sums.
+func (l *layer) sum(sums, input []float64) {
+	n := len(input)
+	for i, bias := range l.biases {
+		sums[i] = bias + dot(l.weights[i*n:(i+1)*n], input)
+	}
+}
+
+// dot returns the dot product of a and b, which must have the same length.
+// Four independent sums let the CPU work on them in parallel.
+func dot(a, b []float64) float64 {
+	var s0, s1, s2, s3 float64
+	for len(a) >= 4 && len(b) >= 4 {
+		s0 += a[0] * b[0]
+		s1 += a[1] * b[1]
+		s2 += a[2] * b[2]
+		s3 += a[3] * b[3]
+		a, b = a[4:], b[4:]
+	}
+	for i := range a {
+		s0 += a[i] * b[i]
+	}
+	return s0 + s1 + s2 + s3
 }
