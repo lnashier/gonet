@@ -2,7 +2,7 @@
 
 This file lists the changes that matter to users of gonet. Until v1.0, a new minor version may change the API.
 
-## v0.1.0 (not released yet)
+## v0.1.0 (2026-12-27)
 
 This version replaces the whole API of v0.0.1. See
 [how to move your code](docs/migration.md). Models saved by v0.0.1 cannot be loaded, so train them again.
