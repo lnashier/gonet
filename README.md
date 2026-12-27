@@ -1,137 +1,120 @@
-# Neural Networks
+# gonet
 
 [![GoDoc](https://pkg.go.dev/badge/github.com/lnashier/gonet)](https://pkg.go.dev/github.com/lnashier/gonet)
 [![Go Report Card](https://goreportcard.com/badge/github.com/lnashier/gonet)](https://goreportcard.com/report/github.com/lnashier/gonet)
 
+Train small neural networks and run them inside Go programs: no Python, no cgo, no dependencies.
+
+gonet builds feedforward networks, which suit problems where each sample is a list of numbers, such as risk scoring,
+anomaly detection and forecasting. It is not meant for large models, and does not use GPUs.
+
+```shell
+go get github.com/lnashier/gonet
+```
+
+It requires Go 1.27 or newer. The API may still change before v1.0.
+
+## Train
+
+```go
+nn, err := gonet.New(gonet.Config{
+	Inputs: 2,
+	Layers: []gonet.Layer{
+		{Size: 8, Activation: gonet.Tanh},    // hidden layer
+		{Size: 1, Activation: gonet.Sigmoid}, // output layer
+	},
+	Seed: 1, // the same seed gives the same network; leave it out for a random one
+})
+if err != nil {
+	return err
+}
+
+// XOR: 1 when exactly one input is 1.
+data := gonet.Dataset{
+	Inputs:  [][]float64{{0, 0}, {0, 1}, {1, 0}, {1, 1}},
+	Targets: [][]float64{{0}, {1}, {1}, {0}},
+}
+
+_, err = nn.Fit(ctx, data, gonet.TrainConfig{
+	Loss:      gonet.BinaryCrossEntropy,
+	Optimizer: gonet.Adam{LearningRate: 0.05},
+	Epochs:    500,
+	OnEpoch: func(e gonet.Epoch) {
+		if e.Number%100 == 0 {
+			log.Printf("epoch %d: loss %.4f", e.Number, e.TrainLoss)
+		}
+	},
+})
+if err != nil {
+	return err
+}
+
+output, err := nn.Predict([]float64{0, 1}) // about [0.9998]
+```
+
+Scale your inputs to similar, small ranges, such as 0 to 1. Networks learn poorly from inputs like an age next to an
+income.
+
+### Choosing the output layer and loss
+
+| Task                            | Output activation | Loss                 | Targets                      |
+|---------------------------------|-------------------|----------------------|------------------------------|
+| Predict a number                | `Linear`          | `MeanSquaredError`   | any numbers                  |
+| Yes or no, or several of these  | `Sigmoid`         | `BinaryCrossEntropy` | 0 to 1                       |
+| One class out of many           | `Softmax`         | `CrossEntropy`       | `gonet.OneHot(class, count)` |
+
+`Fit` rejects combinations that do not work together. For hidden layers, start with `ReLU`. For the class with the
+highest probability, use `gonet.Argmax(output)`.
+
+### Stopping at the right time
+
+A network that trains for too long gets worse on data it has not seen. Set some data aside to measure that:
+
+```go
+result, err := nn.Fit(ctx, training, gonet.TrainConfig{
+	Loss:       gonet.CrossEntropy,
+	Optimizer:  gonet.Adam{},
+	Epochs:     100,
+	Validation: &validation,
+	Patience:   5, // stop after 5 epochs without improvement
+})
+```
+
+The network ends up with the weights of the epoch that did best on `validation`. Cancelling `ctx` also stops training.
+
+## Save and load
+
+```go
+if err := nn.SaveFile("models/xor.json"); err != nil {
+	return err
+}
+
+nn, err := gonet.LoadFile("models/xor.json")
+```
+
+The file holds everything needed to predict or to continue training with `Fit`. `Save` and `Load` do the same with an
+`io.Writer` and an `io.Reader`.
+
+## Use in a service
+
+- **Goroutines:** any number of them can call `Predict` and `PredictBatch` on one network at the same time. Nothing else
+  may use a network while `Fit` runs on it. To retrain while serving, train `nn.Clone()` and then switch to it.
+- **Errors:** wrong sizes, NaN and similar problems are returned as errors: `ErrConfig`, `ErrShape`, `ErrValue`,
+  `ErrModel` and `ErrDiverged`, to be checked with `errors.Is`.
+- **Output:** the library prints nothing.
+
 ## Examples
 
-### Feedforward
+[OR, XOR, sine and handwritten digits](examples/feedforward/README.md)
 
-[Examples](examples/feedforward/README.md)
+## Moving from v0.1
 
-### How to Build & Train
+v0.2 replaces the packages `feedforward`, `fns`, `help` and `stats`. See
+[what replaces what](docs/v0.2-design.md#moving-from-v01). Models saved by v0.1 cannot be loaded and need retraining.
 
-```go
-// Start by defining shapes of your data and construct the network.
+## Planned
 
-nn := feedforward.New(
-    // We want to model 3 variables XOR function (1 when an odd number of inputs are 1), that's the first shape.
-    // We want 4 nodes in first hidden layer, that's the second shape.
-    // There will be 1 output (0 or 1), that's the third shape.
-    feedforward.Shapes([]int{3, 4, 1}),
-
-    // This is chosen based on prior knowledge of training data.
-    // Sigmoid function squashes the output to the range [0, 1],
-    // that makes it suitable for binary classification.
-    feedforward.Activation(fns.Sigmoid),
-
-    // backpropagation
-    feedforward.ActivationDerivative(fns.SigmoidDerivative),
-
-    // Learning rate, choose wisely
-    feedforward.LearningRate(0.1),
-)
-
-// Print shapes
-
-fmt.Println(nn.String())
-// Shapes: [3 4 1]
-// Hidden Layers: 1
-
-// Define training data
-
-inputs := [][]float64{
-    {0, 0, 0},
-    {0, 0, 1},
-    {0, 1, 0},
-    {0, 1, 1},
-    {1, 0, 0},
-    {1, 0, 1},
-    {1, 1, 0},
-    {1, 1, 1},
-}
-
-targets := [][]float64{
-    {0},
-    {1},
-    {1},
-    {0},
-    {1},
-    {0},
-    {0},
-    {1},
-}
-
-// Train/fit the function
-
-if err := help.Train(context.TODO(), nn, 100000, inputs, targets); err != nil {
-    // training was cancelled
-}
-// Epoch:(0) Inputs:(8) Duration:(7.459µs)
-// Epoch 0000, Loss: 0.250757
-// Epoch:(10000) Inputs:(8) Duration:(1.958µs)
-// Epoch 10000, Loss: 0.249982
-// Epoch:(20000) Inputs:(8) Duration:(1.958µs)
-// Epoch 20000, Loss: 0.249972
-// Epoch:(30000) Inputs:(8) Duration:(2.208µs)
-// Epoch 30000, Loss: 0.169305
-// ...
-// ...
-
-// Let's predict
-
-fmt.Println(nn.Predict([]float64{0, 0, 0})) // [0.004918131203404343]
-fmt.Println(nn.Predict([]float64{1, 1, 0})) // [0.01072492136604265]
-fmt.Println(nn.Predict([]float64{1, 1, 1})) // [0.9824508635898014]
-```
-
-### How to Save & Resume
-
-```go
-// Saving a network to disk allows for later loading to resume training and/or prediction.
-
-// To save the Network, you would invoke Save() on it and provide an io.Writer as an argument.
-if err := nn.Save(w); err != nil {
-    // do something with error
-}
-
-// Alternatively, you can call help.Save, specifying a file name (which can include a file path).
-// Missing folders are created.
-if err := help.Save("bin/my-model", nn); err != nil {
-    // do something with error
-}
-```
-
-```go
-// A network can be loaded from disk to resume training and/or to predict.
-
-// To load a previously saved network, you would call feedforward.Load and pass in an io.Reader. 
-nn, err := feedforward.Load(
-    r, // io.Reader
-    feedforward.Activation(fns.Sigmoid), // set for your network
-    // REQUIRED if resuming network training
-    feedforward.ActivationDerivative(fns.SigmoidDerivative), // set for your network
-    feedforward.LearningRate(0.01), // set for your network
-)
-if err != nil {
-    // do something with error
-}
-
-// Alternatively, you can call help.LoadFeedforward, providing a file name (which can be a file path).
-nn, err := help.LoadFeedforward(
-    "bin/my-model",
-    feedforward.Activation(fns.Sigmoid), // set for your network
-    // REQUIRED if resuming network training
-    feedforward.ActivationDerivative(fns.SigmoidDerivative), // set for your network
-    feedforward.LearningRate(0.01), // set for your network
-)
-if err != nil {
-    // do something with error
-}
-```
-
-## Wish List
-
-- [ ] Define activation function for each network layer
-- [ ] Persist activation function with saved network
-- [ ] ~~Draw network~~
+- [ ] Scaling and encoding of tabular data, saved with the model
+- [ ] Accuracy and AUC metrics
+- [ ] Faster batch prediction
+- [ ] ONNX export

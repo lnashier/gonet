@@ -3,41 +3,39 @@ package or
 import (
 	"context"
 	"fmt"
-	"github.com/lnashier/gonet/feedforward"
-	"github.com/lnashier/gonet/fns"
-	"github.com/lnashier/gonet/help"
+
+	"feedforward/example"
+
+	"github.com/lnashier/gonet"
 )
 
-// Build creates and train an OR function
-func Build(ctx context.Context) {
-	nn := feedforward.New(
-		feedforward.Shapes([]int{2, 4, 1}),
-		feedforward.Activation(fns.Sigmoid),
-		feedforward.ActivationDerivative(fns.SigmoidDerivative),
-		feedforward.LearningRate(0.01),
-	)
-
-	fmt.Println(nn.String())
-
-	inputs := [][]float64{
-		{0, 0},
-		{0, 1},
-		{1, 0},
-		{1, 1},
-	}
-	targets := [][]float64{
-		{0},
-		{1},
-		{1},
-		{1},
+// Build trains an OR function. One node is enough to learn it, so there is no
+// hidden layer.
+func Build(ctx context.Context) error {
+	nn, err := gonet.New(gonet.Config{
+		Inputs: 2,
+		Layers: []gonet.Layer{{Size: 1, Activation: gonet.Sigmoid}},
+		Seed:   1,
+	})
+	if err != nil {
+		return err
 	}
 
-	if err := help.Train(ctx, nn, 1000000, inputs, targets); err != nil {
-		fmt.Println("Training stopped:", err)
+	data := gonet.Dataset{
+		Inputs:  [][]float64{{0, 0}, {0, 1}, {1, 0}, {1, 1}},
+		Targets: [][]float64{{0}, {1}, {1}, {1}},
 	}
+	result, err := nn.Fit(ctx, data, gonet.TrainConfig{
+		Loss:      gonet.BinaryCrossEntropy,
+		Optimizer: gonet.Adam{LearningRate: 0.05},
+		Epochs:    1000,
+		Seed:      1,
+		OnEpoch:   example.PrintEvery(200),
+	})
+	if err != nil {
+		return err
+	}
+	fmt.Println("Trained in", result.Duration)
 
-	for _, input := range inputs {
-		output := nn.Predict(input)
-		fmt.Println(input, "->", output)
-	}
+	return example.PrintPredictions(nn, data.Inputs)
 }

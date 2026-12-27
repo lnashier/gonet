@@ -2,111 +2,97 @@ package mnist
 
 import (
 	"context"
+	"errors"
 	"fmt"
-	"github.com/lnashier/gonet/feedforward"
-	"github.com/lnashier/gonet/fns"
-	"github.com/lnashier/gonet/help"
-	"time"
+
+	"feedforward/example"
+
+	"github.com/lnashier/gonet"
 )
 
-func getModel(name string) (*feedforward.Network, bool) {
-	nn, _ := help.LoadFeedforward(
-		name,
-		feedforward.Activation(fns.Sigmoid),
-		feedforward.ActivationDerivative(fns.SigmoidDerivative),
-		feedforward.LearningRate(0.1),
-	)
-	if nn == nil {
-		return feedforward.New(
-			feedforward.Shapes([]int{28 * 28, 128, 10}),
-			feedforward.Activation(fns.Sigmoid),
-			feedforward.ActivationDerivative(fns.SigmoidDerivative),
-			feedforward.LearningRate(0.1),
-		), false
-	}
-	return nn, true
-}
+const (
+	model   = "bin/mnist.json"
+	classes = 10
+	// The last training images are used for validation instead of training.
+	validationSize = 5000
+)
 
-func test(ctx context.Context, nn help.Network, inputs [][][]uint8, targets []uint8) {
-	var correctPredictions int
-	var predictions int
-
-	defer func() {
-		accuracy := float64(correctPredictions) / float64(predictions)
-		fmt.Printf("Total Predictions: %d, Correct Predictions: %d, Accuracy: %.2f%%\n", predictions, correctPredictions, accuracy*100)
-	}()
-
-	for i, input := range inputs {
-		select {
-		case <-ctx.Done():
-			return
-		default:
-		}
-		prediction := nn.Predict(flattenImage(input))
-		predictions++
-		output := fns.Argmax(prediction)
-		if output == int(targets[i]) {
-			correctPredictions++
-		} else {
-			// uncomment to save wrong predictions
-			/*
-				err := saveImage(input, fmt.Sprintf("bin/wrong/image_%d-p%d-r%d.png", i, output, targets[i]))
-				if err != nil {
-					panic(err)
-				}
-			*/
-		}
-	}
-}
-
-func Build(ctx context.Context, args []string) {
-	name := "bin/mnist"
-
-	nn, loaded := getModel(name)
-
-	fmt.Println("Loaded", loaded)
-	fmt.Println(nn.String())
-
-	if !loaded {
-		if err := help.Save(fmt.Sprintf("%s-random-%s", name, time.Now().Format("060402150405")), nn); err != nil {
-			panic(err)
-		}
+// Build trains a network to recognize handwritten digits. Its arguments are
+// the files with the training images, training labels, test images and test
+// labels. With "1" as fifth argument it continues training a saved model.
+func Build(ctx context.Context, args []string) error {
+	if len(args) < 4 {
+		return errors.New("mnist needs four files: training images, training labels, test images, test labels")
 	}
 
-	// resuming training or not trained
-	if (len(args) > 4 && args[4] == "1") || !loaded {
-		images, labels, err := readData(args[0], args[1])
-		if err != nil {
-			panic(err)
-		}
-
-		fmt.Printf("Normalizing %d images and %d labels\n", len(images), len(labels))
-
-		inputs, targets, err := normalizeData(10, images, labels)
-		if err != nil {
-			panic(err)
-		}
-
-		fmt.Println("Testing on training-data before (re)training")
-		test(ctx, nn, images, labels)
-
-		if err := help.Train(ctx, nn, 10, inputs, targets, help.LossFunc(fns.LogLoss)); err != nil {
-			fmt.Println("Training stopped:", err)
-		}
-
-		err = help.Save(name, nn)
-		if err != nil {
-			panic(err)
-		}
-
-		fmt.Println("Testing on training-data after (re)training")
-		test(ctx, nn, images, labels)
-	}
-
-	unseenInputs, unseenTargets, err := readData(args[2], args[3])
+	nn, loaded, err := example.LoadOrNew(model, gonet.Config{
+		Inputs: 28 * 28,
+		Layers: []gonet.Layer{
+			{Size: 128, Activation: gonet.ReLU},
+			{Size: classes, Activation: gonet.Softmax},
+		},
+		Seed: 1,
+	})
 	if err != nil {
-		panic(err)
+		return err
 	}
 
-	test(ctx, nn, unseenInputs, unseenTargets)
+	if !loaded || len(args) > 4 && args[4] == "1" {
+		data, _, err := loadDataset(args[0], args[1])
+		if err != nil {
+			return err
+		}
+		if err := train(ctx, nn, data); err != nil {
+			return err
+		}
+		if err := nn.SaveFile(model); err != nil {
+			return err
+		}
+	}
+
+	data, labels, err := loadDataset(args[2], args[3])
+	if err != nil {
+		return err
+	}
+	outputs, err := nn.PredictBatch(data.Inputs)
+	if err != nil {
+		return err
+	}
+	correct := 0
+	for i, output := range outputs {
+		if gonet.Argmax(output) == int(labels[i]) {
+			correct++
+		}
+	}
+	fmt.Printf("Test images: %d, correct: %d, accuracy: %.2f%%\n",
+		len(outputs), correct, 100*float64(correct)/float64(len(outputs)))
+	return nil
+}
+
+func train(ctx context.Context, nn *gonet.Network, data gonet.Dataset) error {
+	split := len(data.Inputs) - validationSize
+	if split <= 0 {
+		return fmt.Errorf("need more than %d training images, got %d", validationSize, len(data.Inputs))
+	}
+	training := gonet.Dataset{Inputs: data.Inputs[:split], Targets: data.Targets[:split]}
+	validation := gonet.Dataset{Inputs: data.Inputs[split:], Targets: data.Targets[split:]}
+
+	fmt.Printf("Training on %d images, validating on %d\n", len(training.Inputs), len(validation.Inputs))
+	result, err := nn.Fit(ctx, training, gonet.TrainConfig{
+		Loss:       gonet.CrossEntropy,
+		Optimizer:  gonet.Adam{},
+		Epochs:     20,
+		Seed:       1,
+		Validation: &validation,
+		Patience:   3,
+		OnEpoch:    example.PrintEvery(1),
+	})
+	if errors.Is(err, context.Canceled) && result.BestEpoch > 0 {
+		// The network has the weights of the best epoch, which are worth saving.
+		fmt.Println("Training was stopped")
+	} else if err != nil {
+		return err
+	}
+	fmt.Printf("Trained in %v, best epoch %d\n", result.Duration, result.BestEpoch)
+	return nil
 }

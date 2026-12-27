@@ -4,36 +4,35 @@ import (
 	"compress/gzip"
 	"encoding/binary"
 	"fmt"
-	"image"
-	"image/color"
-	"image/png"
 	"os"
+
+	"github.com/lnashier/gonet"
 )
 
-func readData(imagesPath, labelsPath string) ([][][]uint8, []uint8, error) {
+// loadDataset reads images and their labels. The images are flattened and
+// scaled to values from 0 to 1.
+func loadDataset(imagesPath, labelsPath string) (gonet.Dataset, []uint8, error) {
 	images, err := readImages(imagesPath)
 	if err != nil {
-		return nil, nil, err
+		return gonet.Dataset{}, nil, fmt.Errorf("%s: %w", imagesPath, err)
 	}
-
 	labels, err := readLabels(labelsPath)
 	if err != nil {
-		return nil, nil, err
+		return gonet.Dataset{}, nil, fmt.Errorf("%s: %w", labelsPath, err)
+	}
+	if len(images) != len(labels) {
+		return gonet.Dataset{}, nil, fmt.Errorf("got %d images but %d labels", len(images), len(labels))
 	}
 
-	return images, labels, nil
-}
-
-func normalizeData(outputSize int, images [][][]uint8, labels []uint8) ([][]float64, [][]float64, error) {
-	var inputs [][]float64
-	var outputs [][]float64
+	var data gonet.Dataset
 	for i, img := range images {
-		inputs = append(inputs, flattenImage(img))
-		output := make([]float64, outputSize)
-		output[labels[i]] = 1.0 // One-hot encode the label
-		outputs = append(outputs, output)
+		if labels[i] >= classes {
+			return gonet.Dataset{}, nil, fmt.Errorf("label %d is %d, want 0 to %d", i, labels[i], classes-1)
+		}
+		data.Inputs = append(data.Inputs, flattenImage(img))
+		data.Targets = append(data.Targets, gonet.OneHot(int(labels[i]), classes))
 	}
-	return inputs, outputs, nil
+	return data, labels, nil
 }
 
 func readLabels(filename string) ([]uint8, error) {
@@ -122,32 +121,6 @@ func readImages(filename string) ([][][]uint8, error) {
 	}
 
 	return images, nil
-}
-
-func saveImage(imageData [][]uint8, filename string) error {
-	numRows := len(imageData)
-	numCols := len(imageData[0])
-
-	img := image.NewGray(image.Rect(0, 0, numCols, numRows))
-
-	for i := 0; i < numRows; i++ {
-		for j := 0; j < numCols; j++ {
-			img.SetGray(j, i, color.Gray{Y: imageData[i][j]})
-		}
-	}
-
-	file, err := os.Create(filename)
-	if err != nil {
-		return err
-	}
-	defer file.Close()
-
-	err = png.Encode(file, img)
-	if err != nil {
-		return err
-	}
-
-	return nil
 }
 
 func flattenImage(image [][]uint8) []float64 {

@@ -3,64 +3,50 @@ package xor
 import (
 	"context"
 	"fmt"
-	"github.com/lnashier/gonet/feedforward"
-	"github.com/lnashier/gonet/fns"
-	"github.com/lnashier/gonet/help"
+
+	"feedforward/example"
+
+	"github.com/lnashier/gonet"
 )
 
-func getModel(name string) (*feedforward.Network, bool) {
-	nn, _ := help.LoadFeedforward(
-		name,
-		feedforward.Activation(fns.Sigmoid),
-		feedforward.ActivationDerivative(fns.SigmoidDerivative),
-		feedforward.LearningRate(0.1),
-	)
-	if nn == nil {
-		return feedforward.New(
-			feedforward.Shapes([]int{2, 4, 1}),
-			feedforward.Activation(fns.Sigmoid),
-			feedforward.ActivationDerivative(fns.SigmoidDerivative),
-			feedforward.LearningRate(0.1),
-		), false
-	}
-	return nn, true
-}
+const model = "bin/xor.json"
 
-// Build trains a XOR function
-// In this scenario, we're predicting the output value of the XOR function, which can be either 0 or 1,
-// but our neural network will output continuous values between 0 and 1.
-func Build(ctx context.Context, args []string) {
-	nn, loaded := getModel("bin/xor")
-
-	fmt.Println("Loaded", loaded)
-	fmt.Println(nn.String())
-
-	var inputs = [][]float64{
-		{0, 0},
-		{0, 1},
-		{1, 0},
-		{1, 1},
+// Build trains an XOR function with a single output: the probability that the
+// answer is 1. With "1" as argument it continues training a saved model.
+func Build(ctx context.Context, args []string) error {
+	nn, loaded, err := example.LoadOrNew(model, gonet.Config{
+		Inputs: 2,
+		Layers: []gonet.Layer{
+			{Size: 8, Activation: gonet.Tanh},
+			{Size: 1, Activation: gonet.Sigmoid},
+		},
+		Seed: 1,
+	})
+	if err != nil {
+		return err
 	}
 
-	var targets = [][]float64{
-		{0},
-		{1},
-		{1},
-		{0},
+	data := gonet.Dataset{
+		Inputs:  [][]float64{{0, 0}, {0, 1}, {1, 0}, {1, 1}},
+		Targets: [][]float64{{0}, {1}, {1}, {0}},
 	}
 
-	// resuming training or not trained
-	if (len(args) > 0 && args[0] == "1") || !loaded {
-		if err := help.Train(ctx, nn, 100000, inputs, targets); err != nil {
-			fmt.Println("Training stopped:", err)
+	if !loaded || len(args) > 0 && args[0] == "1" {
+		result, err := nn.Fit(ctx, data, gonet.TrainConfig{
+			Loss:      gonet.BinaryCrossEntropy,
+			Optimizer: gonet.Adam{LearningRate: 0.05},
+			Epochs:    500,
+			Seed:      1,
+			OnEpoch:   example.PrintEvery(100),
+		})
+		if err != nil {
+			return err
 		}
-		if err := help.Save("bin/xor", nn); err != nil {
-			panic(err)
+		fmt.Println("Trained in", result.Duration)
+		if err := nn.SaveFile(model); err != nil {
+			return err
 		}
 	}
 
-	for _, input := range inputs {
-		output := nn.Predict(input)
-		fmt.Println(input, "->", output)
-	}
+	return example.PrintPredictions(nn, data.Inputs)
 }
