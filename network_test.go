@@ -49,6 +49,26 @@ func TestNewRejectsInvalidConfig(t *testing.T) {
 		"product too large":   {Inputs: 1 << 20, Layers: []Layer{{Size: 1 << 20, Activation: ReLU}}},
 		"overflowing product": {Inputs: 1 << 26, Layers: []Layer{{Size: math.MaxInt/(1<<26) + 1, Activation: ReLU}}},
 	}
+	scaled := func(offsets, scales []float64) Config {
+		return Config{Inputs: 2, Scaling: Scaling{Offsets: offsets, Scales: scales}, Layers: []Layer{out}}
+	}
+	nan, inf := math.NaN(), math.Inf(1)
+	tests["scaling without scales"] = scaled([]float64{1, 2}, nil)
+	tests["scaling without offsets"] = scaled(nil, []float64{1, 2})
+	tests["scaling too short"] = scaled([]float64{1}, []float64{1})
+	tests["scaling too long"] = scaled([]float64{1, 2, 3}, []float64{1, 2, 3})
+	tests["zero scale"] = scaled([]float64{1, 2}, []float64{1, 0})
+	tests["negative scale"] = scaled([]float64{1, 2}, []float64{1, -1})
+	tests["NaN scale"] = scaled([]float64{1, 2}, []float64{nan, 1})
+	tests["infinite scale"] = scaled([]float64{1, 2}, []float64{inf, 1})
+	tests["NaN offset"] = scaled([]float64{1, nan}, []float64{1, 1})
+	targetScaled := func(offsets, scales []float64, output Activation) Config {
+		return Config{Inputs: 2, TargetScaling: Scaling{Offsets: offsets, Scales: scales}, Layers: []Layer{{1, output}}}
+	}
+	tests["target scaling too long"] = targetScaled([]float64{1, 2}, []float64{1, 2}, Linear)
+	tests["zero target scale"] = targetScaled([]float64{1}, []float64{0}, Linear)
+	tests["target scaling with sigmoid"] = targetScaled([]float64{1}, []float64{1}, Sigmoid)
+	tests["target scaling with softmax"] = targetScaled([]float64{1}, []float64{1}, Softmax)
 	for name, cfg := range tests {
 		t.Run(name, func(t *testing.T) {
 			nn, err := New(cfg)

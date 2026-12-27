@@ -40,12 +40,11 @@ func (l Loss) check(output Activation) error {
 	return nil
 }
 
+// checkTarget returns an error if the target, which must be finite, does not
+// suit the loss.
 func (l Loss) checkTarget(target []float64) error {
 	total := 0.0
 	for i, t := range target {
-		if math.IsNaN(t) || math.IsInf(t, 0) {
-			return fmt.Errorf("%w: value %d is %v", ErrValue, i, t)
-		}
 		if l != MeanSquaredError && (t < 0 || t > 1) {
 			return fmt.Errorf("%w: value %d is %v, must be from 0 to 1", ErrValue, i, t)
 		}
@@ -134,6 +133,9 @@ func (nn *Network) checkData(data Dataset, loss Loss) error {
 		if len(target) != outputs {
 			return fmt.Errorf("target %d: %w: got %d values, want %d", i, ErrShape, len(target), outputs)
 		}
+		if err := nn.targetScaling.checkValues(target); err != nil {
+			return fmt.Errorf("target %d: %w", i, err)
+		}
 		if err := loss.checkTarget(target); err != nil {
 			return fmt.Errorf("target %d: %w", i, err)
 		}
@@ -145,7 +147,8 @@ func (nn *Network) output() *layer {
 	return &nn.layers[len(nn.layers)-1]
 }
 
-// Evaluate returns the average loss of the network's predictions for data.
+// Evaluate returns the average loss of the network's predictions for data. With
+// Config.TargetScaling, it is the loss of the scaled values.
 func (nn *Network) Evaluate(data Dataset, loss Loss) (float64, error) {
 	if err := loss.check(nn.output().activation); err != nil {
 		return 0, fmt.Errorf("gonet: %w", err)

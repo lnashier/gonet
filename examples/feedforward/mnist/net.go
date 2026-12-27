@@ -12,6 +12,7 @@ import (
 
 const (
 	model   = "bin/mnist.json"
+	pixels  = 28 * 28
 	classes = 10
 	// The last training images are used for validation instead of training.
 	validationSize = 5000
@@ -26,7 +27,8 @@ func Build(ctx context.Context, args []string) error {
 	}
 
 	nn, loaded, err := example.LoadOrNew(model, gonet.Config{
-		Inputs: 28 * 28,
+		Inputs:  pixels,
+		Scaling: pixelScaling(),
 		Layers: []gonet.Layer{
 			{Size: 128, Activation: gonet.ReLU},
 			{Size: classes, Activation: gonet.Softmax},
@@ -67,6 +69,15 @@ func Build(ctx context.Context, args []string) error {
 	fmt.Printf("Test images: %d, correct: %d, accuracy: %.2f%%\n",
 		len(outputs), correct, 100*float64(correct)/float64(len(outputs)))
 	return nil
+}
+
+// pixelScaling turns pixels from 0 to 255 into values from 0 to 1.
+func pixelScaling() gonet.Scaling {
+	s := gonet.Scaling{Offsets: make([]float64, pixels), Scales: make([]float64, pixels)}
+	for i := range s.Scales {
+		s.Scales[i] = 255
+	}
+	return s
 }
 
 func train(ctx context.Context, nn *gonet.Network, data gonet.Dataset) error {

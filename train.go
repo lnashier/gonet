@@ -223,9 +223,8 @@ func (t *trainer) epoch(ctx context.Context) (float64, error) {
 			clear(g)
 		}
 		for _, i := range batch {
-			input, target := t.data.Inputs[i], t.data.Targets[i]
-			total += t.pass.forward(input, target, t.loss)
-			t.pass.backward(input, target, t.loss, 1/float64(len(batch)), t.grads)
+			total += t.pass.forward(t.data.Inputs[i], t.data.Targets[i], t.loss)
+			t.pass.backward(t.loss, 1/float64(len(batch)), t.grads)
 		}
 		if !finite(total) {
 			return total, nil

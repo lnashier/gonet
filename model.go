@@ -14,16 +14,24 @@ import (
 
 const (
 	modelFormat  = "gonet"
-	modelVersion = 1
+	modelVersion = 2 // the newest that Load can read
 )
 
-// modelFile is version 1 of the model file. A change that older versions of
-// this package would misread needs a new version.
+// modelFile is the content of a model file. Version 2 added scaling, and is
+// used only for networks that have it, so that older versions of this package
+// can read the others. A change that they would misread needs a new version.
 type modelFile struct {
-	Format  string       `json:"format"`
-	Version int          `json:"version"`
-	Inputs  int          `json:"inputs"`
-	Layers  []modelLayer `json:"layers"`
+	Format        string        `json:"format"`
+	Version       int           `json:"version"`
+	Inputs        int           `json:"inputs"`
+	Scaling       *modelScaling `json:"scaling,omitempty"`
+	TargetScaling *modelScaling `json:"target_scaling,omitempty"`
+	Layers        []modelLayer  `json:"layers"`
+}
+
+type modelScaling struct {
+	Offsets numbers `json:"offsets"`
+	Scales  numbers `json:"scales"`
 }
 
 type modelLayer struct {
@@ -31,6 +39,27 @@ type modelLayer struct {
 	Activation Activation `json:"activation"`
 	Weights    numbers    `json:"weights"` // one node after another
 	Biases     numbers    `json:"biases"`
+}
+
+// newModelScaling returns nil for a zero scaling, to leave it out of the file.
+func newModelScaling(s Scaling) *modelScaling {
+	if s.isZero() {
+		return nil
+	}
+	return &modelScaling{Offsets: s.Offsets, Scales: s.Scales}
+}
+
+// scaling is the reverse of newModelScaling. A scaling that is in the file
+// must not be empty.
+func (m *modelScaling) scaling() (Scaling, error) {
+	if m == nil {
+		return Scaling{}, nil
+	}
+	s := Scaling{Offsets: m.Offsets, Scales: m.Scales}
+	if s.isZero() {
+		return Scaling{}, errors.New("empty scaling")
+	}
+	return s, nil
 }
 
 // numbers is a list of numbers that rejects null, which JSON encoders in other
@@ -46,7 +75,16 @@ func (n *numbers) UnmarshalJSON(data []byte) error {
 
 // Save writes the network to w as JSON.
 func (nn *Network) Save(w io.Writer) error {
-	m := modelFile{Format: modelFormat, Version: modelVersion, Inputs: nn.inputs}
+	m := modelFile{
+		Format:        modelFormat,
+		Version:       1,
+		Inputs:        nn.inputs,
+		Scaling:       newModelScaling(nn.scaling),
+		TargetScaling: newModelScaling(nn.targetScaling),
+	}
+	if m.Scaling != nil || m.TargetScaling != nil {
+		m.Version = 2
+	}
 	for _, l := range nn.layers {
 		m.Layers = append(m.Layers, modelLayer{
 			Size:       len(l.biases),
@@ -101,7 +139,17 @@ func parseModel(data []byte) (*Network, error) {
 		return nil, err
 	}
 
+	if hasScaling := m.Scaling != nil || m.TargetScaling != nil; hasScaling != (m.Version >= 2) {
+		return nil, fmt.Errorf("version %d with scaling: %t", m.Version, hasScaling)
+	}
 	cfg := Config{Inputs: m.Inputs}
+	var err error
+	if cfg.Scaling, err = m.Scaling.scaling(); err != nil {
+		return nil, err
+	}
+	if cfg.TargetScaling, err = m.TargetScaling.scaling(); err != nil {
+		return nil, err
+	}
 	for _, l := range m.Layers {
 		cfg.Layers = append(cfg.Layers, Layer{Size: l.Size, Activation: l.Activation})
 	}
@@ -109,7 +157,7 @@ func parseModel(data []byte) (*Network, error) {
 		return nil, err
 	}
 
-	nn := &Network{inputs: m.Inputs}
+	nn := &Network{inputs: m.Inputs, scaling: cfg.Scaling, targetScaling: cfg.TargetScaling}
 	inputs := m.Inputs
 	for i, l := range m.Layers {
 		if want := l.Size * inputs; len(l.Weights) != want {

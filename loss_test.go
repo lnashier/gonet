@@ -121,15 +121,22 @@ func TestGradients(t *testing.T) {
 					continue
 				}
 				t.Run(fmt.Sprintf("%s-%s-%s", hidden, output, loss), func(t *testing.T) {
-					testGradient(t, hidden, output, loss)
+					testGradient(t, hidden, output, loss, Scaling{}, Scaling{})
 				})
 			}
 		}
 	}
 }
 
-func testGradient(t *testing.T, hidden, output Activation, loss Loss) {
-	nn := mustNew(t, Config{Inputs: 3, Layers: []Layer{{5, hidden}, {4, hidden}, {3, output}}, Seed: 3})
+func TestGradientsWithScaling(t *testing.T) {
+	a := Scaling{Offsets: []float64{0.1, -1, 0}, Scales: []float64{2, 0.5, 3}}
+	b := Scaling{Offsets: []float64{-0.5, 1, 0.2}, Scales: []float64{0.4, 2, 3}}
+	testGradient(t, Tanh, Softmax, CrossEntropy, a, Scaling{})
+	testGradient(t, Tanh, Linear, MeanSquaredError, a, b)
+}
+
+func testGradient(t *testing.T, hidden, output Activation, loss Loss, scaling, targetScaling Scaling) {
+	nn := mustNew(t, Config{Inputs: 3, Scaling: scaling, TargetScaling: targetScaling, Layers: []Layer{{5, hidden}, {4, hidden}, {3, output}}, Seed: 3})
 	for _, l := range nn.layers {
 		for i := range l.biases {
 			l.biases[i] = 0.1 * float64(i+1)
@@ -145,7 +152,7 @@ func testGradient(t *testing.T, hidden, output Activation, loss Loss) {
 	p := newPass(nn)
 	for i, input := range data.Inputs {
 		p.forward(input, data.Targets[i], loss)
-		p.backward(input, data.Targets[i], loss, 1/float64(len(data.Inputs)), grads)
+		p.backward(loss, 1/float64(len(data.Inputs)), grads)
 	}
 
 	const h = 1e-6

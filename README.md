@@ -52,8 +52,29 @@ if err != nil {
 output, err := nn.Predict([]float64{0, 1}) // about [0.9998]
 ```
 
-Scale your inputs to similar, small ranges, such as 0 to 1. Networks learn poorly from inputs like an age next to an
-income.
+### Scaling
+
+Networks learn poorly from inputs with very different ranges, such as an age next to an income. Let the network scale
+them:
+
+```go
+scaling, err := gonet.Standardize(training.Inputs)
+if err != nil {
+	return err
+}
+nn, err := gonet.New(gonet.Config{
+	Inputs:  2,
+	Scaling: scaling,
+	Layers:  layers,
+})
+```
+
+The scaling is saved with the network, so you always pass raw values to `Fit` and `Predict`. Use only training data for
+`Standardize`, and not the data you validate or test with.
+
+When you predict large numbers, such as house prices, scale the targets too. Set `TargetScaling` to
+`gonet.Standardize(training.Targets)` in the same way. `Predict` still returns prices, but losses are measured on the
+scaled values: 1 is as good as always predicting the average, and 0 is perfect.
 
 ### Choosing the output layer and loss
 
@@ -114,7 +135,7 @@ v0.2 replaces the packages `feedforward`, `fns`, `help` and `stats`. See
 
 ## Planned
 
-- [ ] Scaling and encoding of tabular data, saved with the model
+- [ ] Encoding of categories and missing values, saved with the model
 - [ ] Accuracy and AUC metrics
 - [ ] Faster batch prediction
 - [ ] ONNX export

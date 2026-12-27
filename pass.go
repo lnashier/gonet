@@ -4,9 +4,12 @@ package gonet
 // gradient needs. Its memory is reused from sample to sample.
 type pass struct {
 	nn      *Network
-	sums    []float64   // the output layer's values before activation
-	outputs [][]float64 // per layer
-	deltas  [][]float64 // per layer: derivative of the loss by each node's sum
+	input   []float64    // the current sample, after scaling
+	target  []float64    // the current sample's target, after scaling
+	scaled  [2][]float64 // memory for input and target; nil without scaling
+	sums    []float64    // the output layer's values before activation
+	outputs [][]float64  // per layer
+	deltas  [][]float64  // per layer: derivative of the loss by each node's sum
 }
 
 func newPass(nn *Network) *pass {
@@ -15,6 +18,12 @@ func newPass(nn *Network) *pass {
 		sums:    make([]float64, len(nn.output().biases)),
 		outputs: make([][]float64, len(nn.layers)),
 		deltas:  make([][]float64, len(nn.layers)),
+	}
+	if !nn.scaling.isZero() {
+		p.scaled[0] = make([]float64, nn.inputs)
+	}
+	if !nn.targetScaling.isZero() {
+		p.scaled[1] = make([]float64, len(p.sums))
 	}
 	for i, l := range nn.layers {
 		p.outputs[i] = make([]float64, len(l.biases))
@@ -25,6 +34,16 @@ func newPass(nn *Network) *pass {
 
 // forward predicts one sample and returns its loss.
 func (p *pass) forward(input, target []float64, loss Loss) float64 {
+	if scaled := p.scaled[0]; scaled != nil {
+		p.nn.scaling.apply(scaled, input)
+		input = scaled
+	}
+	if scaled := p.scaled[1]; scaled != nil {
+		p.nn.targetScaling.apply(scaled, target)
+		target = scaled
+	}
+	p.input, p.target = input, target
+
 	last := len(p.nn.layers) - 1
 	for i := range last {
 		p.nn.layers[i].forward(p.outputs[i], input)
@@ -46,17 +65,17 @@ func (p *pass) averageLoss(data Dataset, loss Loss) float64 {
 	return total / float64(len(data.Inputs))
 }
 
-// backward adds the gradient of the loss, times scale, to grads. The sample
-// must be the one last given to forward. grads is laid out like params.
-func (p *pass) backward(input, target []float64, loss Loss, scale float64, grads [][]float64) {
+// backward adds the gradient of the loss, times scale, to grads. It is for the
+// sample last given to forward. grads is laid out like params.
+func (p *pass) backward(loss Loss, scale float64, grads [][]float64) {
 	last := len(p.nn.layers) - 1
-	loss.gradient(p.deltas[last], p.outputs[last], target, p.nn.layers[last].activation)
+	loss.gradient(p.deltas[last], p.outputs[last], p.target, p.nn.layers[last].activation)
 	for i := range p.deltas[last] {
 		p.deltas[last][i] *= scale
 	}
 
 	for i := last; i >= 0; i-- {
-		layerInput := input
+		layerInput := p.input
 		if i > 0 {
 			layerInput = p.outputs[i-1]
 			clear(p.deltas[i-1])

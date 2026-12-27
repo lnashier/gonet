@@ -147,7 +147,7 @@ sin(5.5536) = -0.6666, predicted -0.6679
 ## MNIST
 
 Recognizes handwritten digits from the [MNIST database](https://en.wikipedia.org/wiki/MNIST_database). Each image of
-28x28 pixels becomes a list of 784 numbers, and there is one output for each of the ten digits.
+28x28 pixels becomes a list of 784 numbers from 0 to 255, which the network scales to 0 to 1, and there is one output for each of the ten digits.
 
 A feedforward network does not know which pixels are next to each other. Convolutional networks use that and do better
 on images, but gonet does not have them.

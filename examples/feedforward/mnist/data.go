@@ -9,8 +9,8 @@ import (
 	"github.com/lnashier/gonet"
 )
 
-// loadDataset reads images and their labels. The images are flattened and
-// scaled to values from 0 to 1.
+// loadDataset reads images and their labels. Each image becomes one
+// list of pixels.
 func loadDataset(imagesPath, labelsPath string) (gonet.Dataset, []uint8, error) {
 	images, err := readImages(imagesPath)
 	if err != nil {
@@ -127,7 +127,7 @@ func flattenImage(image [][]uint8) []float64 {
 	var flattened []float64
 	for _, row := range image {
 		for _, col := range row {
-			flattened = append(flattened, float64(col)/255.0)
+			flattened = append(flattened, float64(col))
 		}
 	}
 	return flattened

@@ -23,11 +23,21 @@ type Config struct {
 	Inputs int     // values in one input
 	Layers []Layer // hidden layers, then the output layer
 	Seed   uint64  // for the starting weights; 0 picks a random seed
+
+	// Scaling is applied to every input. It is optional; see Standardize.
+	Scaling Scaling
+	// TargetScaling is applied to every target when training, and undone by
+	// Predict, so that both use the original units. Losses are measured on the
+	// scaled values. It is optional and requires a Linear output layer.
+	TargetScaling Scaling
 }
 
 func (cfg Config) validate() error {
 	if cfg.Inputs <= 0 {
 		return fmt.Errorf("gonet: %w: Inputs is %d, must be positive", ErrConfig, cfg.Inputs)
+	}
+	if err := cfg.Scaling.check("Scaling", cfg.Inputs); err != nil {
+		return fmt.Errorf("gonet: %w", err)
 	}
 	if len(cfg.Layers) == 0 {
 		return fmt.Errorf("gonet: %w: no layers", ErrConfig)
@@ -50,6 +60,13 @@ func (cfg Config) validate() error {
 		params += l.Size * (inputs + 1)
 		inputs = l.Size
 	}
+	output := cfg.Layers[len(cfg.Layers)-1]
+	if err := cfg.TargetScaling.check("TargetScaling", output.Size); err != nil {
+		return fmt.Errorf("gonet: %w", err)
+	}
+	if !cfg.TargetScaling.isZero() && output.Activation != Linear {
+		return fmt.Errorf("gonet: %w: TargetScaling requires a linear output layer, not %q", ErrConfig, output.Activation)
+	}
 	return nil
 }
 
@@ -58,6 +75,10 @@ func (cfg Config) validate() error {
 type Network struct {
 	inputs int
 	layers []layer
+
+	// These never change, so clones share them.
+	scaling       Scaling
+	targetScaling Scaling
 }
 
 type layer struct {
@@ -78,7 +99,12 @@ func New(cfg Config) (*Network, error) {
 	}
 	rng := rand.New(rand.NewPCG(seed, 0))
 
-	nn := &Network{inputs: cfg.Inputs, layers: make([]layer, len(cfg.Layers))}
+	nn := &Network{
+		inputs:        cfg.Inputs,
+		layers:        make([]layer, len(cfg.Layers)),
+		scaling:       cfg.Scaling.clone(),
+		targetScaling: cfg.TargetScaling.clone(),
+	}
 	inputs := cfg.Inputs
 	for i, l := range cfg.Layers {
 		nn.layers[i] = newLayer(inputs, l, rng)
@@ -110,7 +136,11 @@ func (nn *Network) Predict(input []float64) ([]float64, error) {
 	if err := nn.checkInput(input); err != nil {
 		return nil, fmt.Errorf("gonet: %w", err)
 	}
-	return nn.predict(input), nil
+	output, err := nn.predict(input)
+	if err != nil {
+		return nil, fmt.Errorf("gonet: %w", err)
+	}
+	return output, nil
 }
 
 // PredictBatch returns the network's output for each input. If any input is
@@ -123,40 +153,53 @@ func (nn *Network) PredictBatch(inputs [][]float64) ([][]float64, error) {
 	}
 	outputs := make([][]float64, len(inputs))
 	for i, input := range inputs {
-		outputs[i] = nn.predict(input)
+		output, err := nn.predict(input)
+		if err != nil {
+			return nil, fmt.Errorf("gonet: input %d: %w", i, err)
+		}
+		outputs[i] = output
 	}
 	return outputs, nil
 }
 
 // Clone returns an independent copy of the network.
 func (nn *Network) Clone() *Network {
-	c := &Network{inputs: nn.inputs, layers: slices.Clone(nn.layers)}
+	c := *nn
+	c.layers = slices.Clone(nn.layers)
 	for i := range c.layers {
 		c.layers[i].weights = slices.Clone(c.layers[i].weights)
 		c.layers[i].biases = slices.Clone(c.layers[i].biases)
 	}
-	return c
+	return &c
 }
 
 func (nn *Network) checkInput(input []float64) error {
 	if len(input) != nn.inputs {
 		return fmt.Errorf("%w: got %d values, want %d", ErrShape, len(input), nn.inputs)
 	}
-	for i, x := range input {
-		if math.IsNaN(x) || math.IsInf(x, 0) {
-			return fmt.Errorf("%w: value %d is %v", ErrValue, i, x)
-		}
-	}
-	return nil
+	return nn.scaling.checkValues(input)
 }
 
-func (nn *Network) predict(input []float64) []float64 {
+func (nn *Network) predict(input []float64) ([]float64, error) {
+	if !nn.scaling.isZero() {
+		scaled := make([]float64, len(input))
+		nn.scaling.apply(scaled, input)
+		input = scaled
+	}
 	for i := range nn.layers {
 		output := make([]float64, len(nn.layers[i].biases))
 		nn.layers[i].forward(output, input)
 		input = output
 	}
-	return input
+	if !nn.targetScaling.isZero() {
+		nn.targetScaling.revert(input)
+		for i, y := range input {
+			if !finite(y) {
+				return nil, fmt.Errorf("%w: output %d is too large after undoing the scaling", ErrValue, i)
+			}
+		}
+	}
+	return input, nil
 }
 
 // forward writes the layer's output for input to output.
