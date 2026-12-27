@@ -1,0 +1,38 @@
+# Changelog
+
+This file lists the changes that matter to users of gonet. Until v1.0, a new minor version may change the API.
+
+## v0.1.0 (not released yet)
+
+This version replaces the whole API of v0.0.1. See
+[how to move your code](docs/migration.md). Models saved by v0.0.1 cannot be loaded, so train them again.
+
+### Added
+
+- One package, `gonet`, to create, train, save and use networks. It has no dependencies.
+- Activations `Linear`, `Sigmoid`, `Tanh`, `ReLU` and `Softmax`.
+- Losses `MeanSquaredError`, `BinaryCrossEntropy` and `CrossEntropy`. `Fit` returns an error if one does not suit the
+  output layer.
+- Optimizers `SGD`, with momentum, and `Adam`, both with weight decay.
+- Training in batches on several CPU cores, with validation data, early stopping and cancelling.
+- `Scaling` and `TargetScaling`, saved with the network.
+- `Encoder` for records with categories and missing values, saved with the network.
+- `Dataset.Weights` and `BalancedWeights`, for data in which some classes are rare.
+- Metrics: confusion matrix, accuracy, precision, recall, F1, average precision and ROC AUC.
+- Model files with a format version, which later versions of gonet can read.
+- `ExportONNX`, to run networks outside Go.
+- An example that scores real card transactions and compares gonet with scikit-learn.
+
+### Fixed
+
+- Biases are now learned. v0.0.1 replaced them in each step instead of adjusting them.
+- The derivative of ReLU was wrong.
+- Reading the progress during training was a data race.
+
+### Removed
+
+- The packages `feedforward`, `fns`, `help` and `stats`.
+
+### Changed
+
+- gonet now requires Go 1.27.

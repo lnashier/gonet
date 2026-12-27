@@ -412,3 +412,75 @@ func BenchmarkFitSmall(b *testing.B) {
 		})
 	}
 }
+
+// A weight of 2 must be the same as having the sample twice, and only the
+// ratios of weights may matter.
+func TestWeights(t *testing.T) {
+	weighted := Dataset{
+		Inputs:  [][]float64{{1, 2}, {-1, 0.5}, {0.3, -2}},
+		Targets: [][]float64{{1}, {0}, {1}},
+		Weights: []float64{1, 2, 0},
+	}
+	scaled := weighted
+	scaled.Weights = []float64{0.05, 0.1, 0}
+	repeated := Dataset{
+		Inputs:  [][]float64{{1, 2}, {-1, 0.5}, {-1, 0.5}},
+		Targets: [][]float64{{1}, {0}, {0}},
+	}
+	run := func(data Dataset) []float64 {
+		nn := mustNew(t, Config{Inputs: 2, Layers: []Layer{{3, Tanh}, {1, Sigmoid}}, Seed: 1})
+		var results []float64
+		fit(t, nn, data, TrainConfig{
+			Loss: BinaryCrossEntropy, Optimizer: SGD{LearningRate: 0.5}, Epochs: 5, NoShuffle: true, Validation: &data,
+			OnEpoch: func(e Epoch) { results = append(results, e.TrainLoss, e.ValidationLoss) },
+		})
+		return append(results, slices.Concat(nn.params()...)...)
+	}
+	want := run(repeated)
+	if got := run(weighted); !near(got, want) {
+		t.Errorf("weighted: got %v, want %v", got, want)
+	}
+	if got := run(scaled); !near(got, want) {
+		t.Errorf("scaled: got %v, want %v", got, want)
+	}
+}
+
+func TestWeightsWithBatches(t *testing.T) {
+	// One bias that starts at 0, with targets 1 and 1 and weights 1 and 3, so the
+	// average weight is 2. With batches of one sample, the gradients are
+	// -2*1/2 = -1, then 2*(0.1-1)*3/2 = -2.7.
+	nn := identity(1, Linear)
+	data := Dataset{Inputs: [][]float64{{0}, {0}}, Targets: [][]float64{{1}, {1}}, Weights: []float64{1, 3}}
+	var loss float64
+	fit(t, nn, data, TrainConfig{
+		Loss: MeanSquaredError, Optimizer: SGD{LearningRate: 0.1}, Epochs: 1, BatchSize: 1, NoShuffle: true,
+		OnEpoch: func(e Epoch) { loss = e.TrainLoss },
+	})
+	if got, want := []float64{nn.layers[0].biases[0], loss}, []float64{0.37, (1*1 + 3*0.81) / 4}; !near(got, want) {
+		t.Errorf("bias and loss = %v, want %v", got, want)
+	}
+}
+
+func TestInvalidWeights(t *testing.T) {
+	nn := identity(1, Linear)
+	for name, tt := range map[string]struct {
+		weights []float64
+		want    error
+	}{
+		"too few":   {[]float64{1}, ErrShape},
+		"negative":  {[]float64{1, -1}, ErrValue},
+		"NaN":       {[]float64{1, math.NaN()}, ErrValue},
+		"infinite":  {[]float64{1, math.Inf(1)}, ErrValue},
+		"all zero":  {[]float64{0, 0}, ErrValue},
+		"too large": {[]float64{math.MaxFloat64, math.MaxFloat64}, ErrValue},
+	} {
+		data := Dataset{Inputs: [][]float64{{1}, {2}}, Targets: [][]float64{{1}, {2}}, Weights: tt.weights}
+		if _, err := nn.Evaluate(data, MeanSquaredError); !errors.Is(err, tt.want) {
+			t.Errorf("%s: Evaluate: %v, want %v", name, err, tt.want)
+		}
+		_, err := nn.Fit(t.Context(), data, TrainConfig{Loss: MeanSquaredError, Optimizer: Adam{}, Epochs: 1})
+		if !errors.Is(err, tt.want) {
+			t.Errorf("%s: Fit: %v, want %v", name, err, tt.want)
+		}
+	}
+}

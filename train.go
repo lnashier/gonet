@@ -179,6 +179,7 @@ func (nn *Network) fit(ctx context.Context, data Dataset, cfg TrainConfig) (Resu
 // trainer holds what is kept between the epochs of one call to Fit.
 type trainer struct {
 	data       Dataset
+	meanWeight float64 // of the samples in data
 	batchSize  int
 	order      []int      // the samples, in the order to visit them
 	rng        *rand.Rand // nil to keep the order
@@ -191,11 +192,12 @@ type trainer struct {
 func newTrainer(nn *Network, data Dataset, cfg TrainConfig) *trainer {
 	params := nn.params()
 	t := &trainer{
-		data:      data,
-		batchSize: cfg.BatchSize,
-		order:     make([]int, len(data.Inputs)),
-		grads:     zerosLike(params),
-		step:      cfg.Optimizer.start(params),
+		data:       data,
+		meanWeight: data.meanWeight(),
+		batchSize:  cfg.BatchSize,
+		order:      make([]int, len(data.Inputs)),
+		grads:      zerosLike(params),
+		step:       cfg.Optimizer.start(params),
 	}
 	if t.batchSize == 0 {
 		t.batchSize = defaultBatchSize
@@ -237,13 +239,13 @@ func (t *trainer) epoch(ctx context.Context) (float64, error) {
 		for _, g := range t.grads {
 			clear(g)
 		}
-		total = t.batch.gradient(t.data, batch, t.grads, total)
+		total = t.batch.gradient(t.data, t.meanWeight, batch, t.grads, total)
 		if !finite(total) {
 			return total, nil
 		}
 		t.step(t.grads)
 	}
-	return total / float64(len(t.order)), nil
+	return total / (float64(len(t.order)) * t.meanWeight), nil
 }
 
 func (nn *Network) finite() bool {

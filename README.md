@@ -211,6 +211,22 @@ If the results are not good enough, try these in order, and compare them on your
 3. **Weight decay:** `gonet.Adam{WeightDecay: 0.1}` keeps weights small, which can help on new data. Try 0.01, 0.1
    and 1.
 
+### Rare classes
+
+When one class is rare, a network may hardly ever predict it. We suggest trying these in order:
+
+1. **Lower the threshold.** If the network puts the right samples first, call them positive from a score of 0.1 instead
+   of 0.5, for example. Choose the threshold on your validation data with `NewBinaryConfusion`.
+2. **Weight the samples.** `Dataset.Weights` says how much each sample counts, and `BalancedWeights` makes all classes
+   count the same in total:
+
+   ```go
+   training.Weights, err = gonet.BalancedWeights(training.Targets)
+   ```
+
+Always compare with a network without weights. Weights make the outputs overestimate the rare class, and in our fraud
+example, balanced weights [made the ranking clearly worse](examples/fraud/README.md#results).
+
 ## Measure
 
 The loss tells you that a network is learning, but not whether it is useful. These functions compare predictions with
@@ -284,19 +300,12 @@ The [package documentation](https://pkg.go.dev/github.com/lnashier/gonet) descri
 ## Moving from v0.0.1
 
 One package, `gonet`, replaces `feedforward`, `fns`, `help` and `stats`. See
-[what replaces what](docs/v0.2-design.md#moving-from-v01). Models saved by v0.0.1 cannot be loaded, so train them again.
+[what replaces what](docs/migration.md). Models saved by v0.0.1 cannot be loaded, so train them again.
 
 ## Contributing
 
-We welcome bug reports, questions and pull requests. For larger changes, please open an
-[issue](https://github.com/lnashier/gonet/issues) first, so that we can agree on the approach. Before you send a pull
-request, run:
-
-```shell
-gofmt -l .
-go vet ./...
-go test -race ./...
-```
+We welcome bug reports, questions and pull requests; see [CONTRIBUTING.md](CONTRIBUTING.md). Changes in each version are
+in [CHANGELOG.md](CHANGELOG.md). To report a security problem, see [SECURITY.md](SECURITY.md).
 
 ## License
 

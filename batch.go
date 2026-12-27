@@ -147,9 +147,11 @@ func (b *batch) addGradient(i, from, to, n int, grads [][]float64) {
 }
 
 // gradient adds the average gradient over the given samples of data to grads,
-// which is laid out like params. It returns total plus their losses.
-func (b *batch) gradient(data Dataset, order []int, grads [][]float64, total float64) float64 {
-	scale := 1 / float64(len(order))
+// which is laid out like params. It returns total plus their losses. Both use the
+// samples' weights, relative to meanWeight, the average for all of data. A batch
+// with more weight than others therefore has a larger gradient.
+func (b *batch) gradient(data Dataset, meanWeight float64, order []int, grads [][]float64, total float64) float64 {
+	scale := 1 / (float64(len(order)) * meanWeight)
 	for rest := order; len(rest) > 0; {
 		block := rest[:min(len(b.samples), len(rest))]
 		rest = rest[len(block):]
@@ -176,12 +178,19 @@ func (b *batch) gradient(data Dataset, order []int, grads [][]float64, total flo
 // to of block, which holds their indexes in data.
 func (b *batch) forwardBackward(from, to int, data Dataset, block []int, scale float64) {
 	for k := from; k < to; k++ {
-		b.forward(k, data.Inputs[block[k]], data.Targets[block[k]])
-		b.backward(k, scale)
+		i := block[k]
+		b.forward(k, data.Inputs[i], data.Targets[i])
+		if len(data.Weights) == 0 {
+			b.backward(k, scale)
+		} else {
+			b.samples[k].loss *= data.Weights[i]
+			b.backward(k, scale*data.Weights[i])
+		}
 	}
 }
 
-// averageLoss predicts every sample in data and returns the average loss.
+// averageLoss predicts every sample in data and returns the average loss, using
+// their weights.
 func (b *batch) averageLoss(data Dataset) float64 {
 	total := 0.0
 	for first := 0; first < len(data.Inputs); first += len(b.samples) {
@@ -189,11 +198,14 @@ func (b *batch) averageLoss(data Dataset) float64 {
 		parallel(cores(n, n*b.params), n, func(from, to int) {
 			for k := from; k < to; k++ {
 				b.forward(k, data.Inputs[first+k], data.Targets[first+k])
+				if len(data.Weights) > 0 {
+					b.samples[k].loss *= data.Weights[first+k]
+				}
 			}
 		})
 		total = b.addLosses(total, n)
 	}
-	return total / float64(len(data.Inputs))
+	return total / (float64(len(data.Inputs)) * data.meanWeight())
 }
 
 func (b *batch) addLosses(total float64, n int) float64 {

@@ -115,6 +115,42 @@ func (l Loss) gradient(delta, output, target []float64, activation Activation) {
 type Dataset struct {
 	Inputs  [][]float64
 	Targets [][]float64
+
+	// Weights says how much each sample counts in the loss, compared with the
+	// others: one with weight 2 counts like two samples. Only the ratios matter.
+	// It is optional; without it, all samples count the same. BalancedWeights
+	// returns weights for data in which some classes are rare.
+	Weights []float64
+}
+
+// meanWeight returns the average weight of the samples, or 1 without weights.
+func (d Dataset) meanWeight() float64 {
+	if len(d.Weights) == 0 {
+		return 1
+	}
+	total := 0.0
+	for _, w := range d.Weights {
+		total += w
+	}
+	return total / float64(len(d.Weights))
+}
+
+func (d Dataset) checkWeights() error {
+	if len(d.Weights) == 0 {
+		return nil
+	}
+	if len(d.Weights) != len(d.Inputs) {
+		return fmt.Errorf("%w: got %d inputs but %d weights", ErrShape, len(d.Inputs), len(d.Weights))
+	}
+	for i, w := range d.Weights {
+		if !(w >= 0) || !finite(w) {
+			return fmt.Errorf("weight %d: %w: %v, must be finite and not negative", i, ErrValue, w)
+		}
+	}
+	if mean := d.meanWeight(); !(mean > 0) || !finite(mean) {
+		return fmt.Errorf("%w: the average weight is %v, must be positive and finite", ErrValue, mean)
+	}
+	return nil
 }
 
 func (nn *Network) checkData(data Dataset, loss Loss) error {
@@ -123,6 +159,9 @@ func (nn *Network) checkData(data Dataset, loss Loss) error {
 	}
 	if len(data.Inputs) == 0 {
 		return fmt.Errorf("%w: no samples", ErrShape)
+	}
+	if err := data.checkWeights(); err != nil {
+		return err
 	}
 	outputs := len(nn.output().biases)
 	for i, input := range data.Inputs {
@@ -147,8 +186,8 @@ func (nn *Network) output() *layer {
 	return &nn.layers[len(nn.layers)-1]
 }
 
-// Evaluate returns the average loss of the network's predictions for data. It
-// does not change the network. With Config.TargetScaling, the loss is measured on
+// Evaluate returns the average loss of the network's predictions for data, using
+// data.Weights if they are set. It does not change the network. With Config.TargetScaling, the loss is measured on
 // the scaled values. It returns ErrValue if the loss is not finite.
 func (nn *Network) Evaluate(data Dataset, loss Loss) (float64, error) {
 	if err := loss.check(nn.output().activation); err != nil {

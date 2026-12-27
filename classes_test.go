@@ -1,6 +1,7 @@
 package gonet
 
 import (
+	"errors"
 	"math"
 	"slices"
 	"testing"
@@ -37,6 +38,37 @@ func TestArgmax(t *testing.T) {
 	for _, tt := range tests {
 		if got := Argmax(tt.values); got != tt.want {
 			t.Errorf("Argmax(%v) = %d, want %d", tt.values, got, tt.want)
+		}
+	}
+}
+
+func TestBalancedWeights(t *testing.T) {
+	for _, tt := range []struct {
+		targets [][]float64
+		want    []float64
+	}{
+		{[][]float64{{0}, {0}, {1}, {0}}, []float64{2.0 / 3, 2.0 / 3, 2, 2.0 / 3}},
+		// Class 1 of 3 does not occur, so only two share the weight.
+		{[][]float64{OneHot(0, 3), OneHot(2, 3), OneHot(2, 3), OneHot(2, 3)}, []float64{2, 2.0 / 3, 2.0 / 3, 2.0 / 3}},
+		{[][]float64{{1}, {1}}, []float64{1, 1}},
+	} {
+		if got, err := BalancedWeights(tt.targets); err != nil || !near(got, tt.want) {
+			t.Errorf("%v: got %v, %v, want %v", tt.targets, got, err, tt.want)
+		}
+	}
+	for name, tt := range map[string]struct {
+		targets [][]float64
+		want    error
+	}{
+		"no targets":        {nil, ErrShape},
+		"no values":         {[][]float64{{}}, ErrShape},
+		"different lengths": {[][]float64{{1}, {1, 0}}, ErrShape},
+		"a number":          {[][]float64{{0.5}}, ErrValue},
+		"two classes":       {[][]float64{{1, 1}}, ErrValue},
+		"no class":          {[][]float64{{0, 0}}, ErrValue},
+	} {
+		if got, err := BalancedWeights(tt.targets); !errors.Is(err, tt.want) || got != nil {
+			t.Errorf("%s: got %v, %v, want %v", name, got, err, tt.want)
 		}
 	}
 }

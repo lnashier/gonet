@@ -51,17 +51,17 @@ func TestEvaluate(t *testing.T) {
 		want       float64
 	}{
 		// ((1-0)^2 + (2-4)^2) / 2 = 2.5 and 0
-		{"mse", Linear, MeanSquaredError, Dataset{[][]float64{{1, 2}, {3, 3}}, [][]float64{{0, 4}, {3, 3}}}, 1.25},
+		{"mse", Linear, MeanSquaredError, Dataset{Inputs: [][]float64{{1, 2}, {3, 3}}, Targets: [][]float64{{0, 4}, {3, 3}}}, 1.25},
 		// Outputs are 0.75 and 0.5.
-		{"binary", Sigmoid, BinaryCrossEntropy, Dataset{[][]float64{{ln(3), 0}}, [][]float64{{1, 0}}}, -(ln(0.75) + ln(0.5)) / 2},
-		{"binary, soft target", Sigmoid, BinaryCrossEntropy, Dataset{[][]float64{{ln(3)}}, [][]float64{{0.5}}}, -(ln(0.75) + ln(0.25)) / 2},
+		{"binary", Sigmoid, BinaryCrossEntropy, Dataset{Inputs: [][]float64{{ln(3), 0}}, Targets: [][]float64{{1, 0}}}, -(ln(0.75) + ln(0.5)) / 2},
+		{"binary, soft target", Sigmoid, BinaryCrossEntropy, Dataset{Inputs: [][]float64{{ln(3)}}, Targets: [][]float64{{0.5}}}, -(ln(0.75) + ln(0.25)) / 2},
 		// Outputs are 0.125, 0.25 and 0.625.
-		{"cross", Softmax, CrossEntropy, Dataset{[][]float64{{ln(1), ln(2), ln(5)}}, [][]float64{{0, 1, 0}}}, -ln(0.25)},
+		{"cross", Softmax, CrossEntropy, Dataset{Inputs: [][]float64{{ln(1), ln(2), ln(5)}}, Targets: [][]float64{{0, 1, 0}}}, -ln(0.25)},
 		// Confident predictions, right and wrong, stay exact and finite.
-		{"binary, right", Sigmoid, BinaryCrossEntropy, Dataset{[][]float64{{1000, -1000}}, [][]float64{{1, 0}}}, 0},
-		{"binary, wrong", Sigmoid, BinaryCrossEntropy, Dataset{[][]float64{{1000, -1000}}, [][]float64{{0, 1}}}, 1000},
-		{"cross, right", Softmax, CrossEntropy, Dataset{[][]float64{{1000, -1000}}, [][]float64{{1, 0}}}, 0},
-		{"cross, wrong", Softmax, CrossEntropy, Dataset{[][]float64{{1000, -1000}}, [][]float64{{0, 1}}}, 2000},
+		{"binary, right", Sigmoid, BinaryCrossEntropy, Dataset{Inputs: [][]float64{{1000, -1000}}, Targets: [][]float64{{1, 0}}}, 0},
+		{"binary, wrong", Sigmoid, BinaryCrossEntropy, Dataset{Inputs: [][]float64{{1000, -1000}}, Targets: [][]float64{{0, 1}}}, 1000},
+		{"cross, right", Softmax, CrossEntropy, Dataset{Inputs: [][]float64{{1000, -1000}}, Targets: [][]float64{{1, 0}}}, 0},
+		{"cross, wrong", Softmax, CrossEntropy, Dataset{Inputs: [][]float64{{1000, -1000}}, Targets: [][]float64{{0, 1}}}, 2000},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
@@ -82,17 +82,17 @@ func TestInvalidData(t *testing.T) {
 		data       Dataset
 		want       error
 	}{
-		{"wrong pair", Linear, CrossEntropy, Dataset{in, [][]float64{{1, 0}}}, ErrConfig},
+		{"wrong pair", Linear, CrossEntropy, Dataset{Inputs: in, Targets: [][]float64{{1, 0}}}, ErrConfig},
 		{"empty", Linear, MeanSquaredError, Dataset{}, ErrShape},
-		{"missing target", Linear, MeanSquaredError, Dataset{in, nil}, ErrShape},
-		{"short input", Linear, MeanSquaredError, Dataset{[][]float64{{1}}, [][]float64{{1, 0}}}, ErrShape},
-		{"short target", Linear, MeanSquaredError, Dataset{in, [][]float64{{1}}}, ErrShape},
-		{"NaN input", Linear, MeanSquaredError, Dataset{[][]float64{{1, math.NaN()}}, [][]float64{{1, 0}}}, ErrValue},
-		{"infinite target", Linear, MeanSquaredError, Dataset{in, [][]float64{{1, math.Inf(1)}}}, ErrValue},
-		{"NaN target", Softmax, CrossEntropy, Dataset{in, [][]float64{{math.NaN(), 1}}}, ErrValue},
-		{"binary target above 1", Sigmoid, BinaryCrossEntropy, Dataset{in, [][]float64{{2, 0}}}, ErrValue},
-		{"binary target below 0", Sigmoid, BinaryCrossEntropy, Dataset{in, [][]float64{{-1, 0}}}, ErrValue},
-		{"class target not adding up", Softmax, CrossEntropy, Dataset{in, [][]float64{{1, 1}}}, ErrValue},
+		{"missing target", Linear, MeanSquaredError, Dataset{Inputs: in, Targets: nil}, ErrShape},
+		{"short input", Linear, MeanSquaredError, Dataset{Inputs: [][]float64{{1}}, Targets: [][]float64{{1, 0}}}, ErrShape},
+		{"short target", Linear, MeanSquaredError, Dataset{Inputs: in, Targets: [][]float64{{1}}}, ErrShape},
+		{"NaN input", Linear, MeanSquaredError, Dataset{Inputs: [][]float64{{1, math.NaN()}}, Targets: [][]float64{{1, 0}}}, ErrValue},
+		{"infinite target", Linear, MeanSquaredError, Dataset{Inputs: in, Targets: [][]float64{{1, math.Inf(1)}}}, ErrValue},
+		{"NaN target", Softmax, CrossEntropy, Dataset{Inputs: in, Targets: [][]float64{{math.NaN(), 1}}}, ErrValue},
+		{"binary target above 1", Sigmoid, BinaryCrossEntropy, Dataset{Inputs: in, Targets: [][]float64{{2, 0}}}, ErrValue},
+		{"binary target below 0", Sigmoid, BinaryCrossEntropy, Dataset{Inputs: in, Targets: [][]float64{{-1, 0}}}, ErrValue},
+		{"class target not adding up", Softmax, CrossEntropy, Dataset{Inputs: in, Targets: [][]float64{{1, 1}}}, ErrValue},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
@@ -135,7 +135,12 @@ func TestGradientsWithScaling(t *testing.T) {
 	testGradient(t, Tanh, Linear, MeanSquaredError, a, b)
 }
 
-func testGradient(t *testing.T, hidden, output Activation, loss Loss, scaling, targetScaling Scaling) {
+func TestGradientsWithWeights(t *testing.T) {
+	testGradient(t, Tanh, Softmax, CrossEntropy, Scaling{}, Scaling{}, 0.5, 0, 4)
+	testGradient(t, Tanh, Linear, MeanSquaredError, Scaling{}, Scaling{}, 0.5, 0, 4)
+}
+
+func testGradient(t *testing.T, hidden, output Activation, loss Loss, scaling, targetScaling Scaling, weights ...float64) {
 	nn := mustNew(t, Config{Inputs: 3, Scaling: scaling, TargetScaling: targetScaling, Layers: []Layer{{5, hidden}, {4, hidden}, {3, output}}, Seed: 3})
 	for _, l := range nn.layers {
 		for i := range l.biases {
@@ -145,11 +150,12 @@ func testGradient(t *testing.T, hidden, output Activation, loss Loss, scaling, t
 	data := Dataset{
 		Inputs:  [][]float64{{0.3, -0.7, 0.5}, {-1.2, 0.4, 0.9}, {0.8, 0.6, -0.1}},
 		Targets: [][]float64{{1, 0, 0}, {0.2, 0.5, 0.3}, {0, 0, 1}},
+		Weights: weights,
 	}
 
 	params := nn.params()
 	grads := zerosLike(params)
-	newBatch(nn, loss, 2).gradient(data, []int{0, 1, 2}, grads, 0) // in two blocks
+	newBatch(nn, loss, 2).gradient(data, data.meanWeight(), []int{0, 1, 2}, grads, 0) // in two blocks
 
 	const h = 1e-6
 	evaluate := func() float64 {

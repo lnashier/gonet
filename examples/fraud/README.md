@@ -36,6 +36,17 @@ This is why we keep the test data apart: with only 57 frauds in the validation d
 do no better on new ones. The second row used the test data for a second time, so it is slightly less reliable than the
 first. scikit-learn's network has a similar option, which we did not use.
 
+**Class weights** made the ranking worse. Only 0.2% of the transactions are fraud, so with `gonet.BalancedWeights` each
+fraud counts as much as about 500 normal transactions, and the network follows a few of them too closely. We compared
+this on the validation data only, with 10 networks each, and did not use it:
+
+| Weights                          | Average precision, validation data | Lowest–highest |
+|----------------------------------|------------------------------------|----------------|
+| none                             | 0.750                              | 0.726–0.764    |
+| fourth root of balanced weights  | 0.758                              | 0.737–0.774    |
+| square root of balanced weights  | 0.739                              | 0.576–0.782    |
+| balanced weights                 | 0.554                              | 0.258–0.712    |
+
 **Speed,** on an Apple M1 Max:
 
 |                                | Training | Scoring one transaction |
