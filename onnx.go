@@ -12,9 +12,11 @@ import (
 //
 // The model has an input named "input" and an output named "output", each with
 // a row per sample. Scaling is part of the model, but an Encoder is not: such a
-// model takes the values that Encoder.Encode returns. Numbers are rounded to 32
-// bits, so results differ slightly from Predict. It returns ErrValue if a
-// number is too large for that.
+// model takes the values that Encoder.Encode returns.
+//
+// The model uses 32-bit numbers, so results differ slightly from Predict. The
+// difference is larger for inputs that are large but vary little, such as Unix
+// timestamps. ExportONNX returns ErrValue if a number does not fit in 32 bits.
 func (nn *Network) ExportONNX(w io.Writer) error {
 	model, err := nn.onnx()
 	if err != nil {

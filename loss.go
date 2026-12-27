@@ -5,8 +5,8 @@ import (
 	"math"
 )
 
-// Loss measures how far predictions are from their targets. Training
-// minimizes it.
+// Loss measures how far predictions are from their targets. Training minimizes
+// it. Each loss works only with certain activations of the output layer.
 type Loss string
 
 const (
@@ -17,7 +17,7 @@ const (
 	// 0 to 1. The output activation must be Sigmoid.
 	BinaryCrossEntropy Loss = "binary_cross_entropy"
 	// CrossEntropy is for choosing one class out of many, with targets that
-	// add up to 1. The output activation must be Softmax.
+	// add up to 1, such as those from OneHot. The output activation must be Softmax.
 	CrossEntropy Loss = "cross_entropy"
 )
 
@@ -111,7 +111,7 @@ func (l Loss) gradient(delta, output, target []float64, activation Activation) {
 	}
 }
 
-// Dataset holds samples: Targets[i] is the wanted output for Inputs[i].
+// Dataset holds samples: Targets[i] is the expected output for Inputs[i].
 type Dataset struct {
 	Inputs  [][]float64
 	Targets [][]float64
@@ -147,8 +147,9 @@ func (nn *Network) output() *layer {
 	return &nn.layers[len(nn.layers)-1]
 }
 
-// Evaluate returns the average loss of the network's predictions for data. With
-// Config.TargetScaling, it is the loss of the scaled values.
+// Evaluate returns the average loss of the network's predictions for data. It
+// does not change the network. With Config.TargetScaling, the loss is measured on
+// the scaled values.
 func (nn *Network) Evaluate(data Dataset, loss Loss) (float64, error) {
 	if err := loss.check(nn.output().activation); err != nil {
 		return 0, fmt.Errorf("gonet: %w", err)

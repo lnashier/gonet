@@ -1,12 +1,12 @@
 # Fraud scoring example
 
-Trains networks to recognize fraudulent credit card transactions, compares them with scikit-learn, and serves one over
-HTTP.
+This example trains networks to recognize fraudulent credit card transactions. We use it to check that gonet holds up on
+real data: it compares the results with scikit-learn, and serves a trained network over HTTP.
 
 ## Results
 
-Average precision says how well a model puts frauds ahead of normal transactions: 1 is perfect, and random scores get
-about 0.001 here. The test data is the newest 20%: 56,746 transactions with 74 frauds.
+We measure average precision: how well a model ranks frauds ahead of normal transactions. 1 is perfect, and random
+scores get about 0.001 here. The test data is the newest 20%: 56,746 transactions with 74 frauds.
 
 | Model                          | Runs | Average precision | Lowest–highest | Frauds in top 100 |
 |--------------------------------|------|-------------------|----------------|-------------------|
@@ -15,7 +15,7 @@ about 0.001 here. The test data is the newest 20%: 56,746 transactions with 74 f
 | scikit-learn gradient boosting | 1    | 0.786             | 0.786          | 58                |
 | scikit-learn logistic regression | 1  | 0.781             | 0.781          | 58                |
 
-**The models are too close to rank.** With only 74 frauds, a few more or fewer make a difference. These are the
+**The models are too close to rank.** With only 74 frauds, finding a few more or fewer makes a difference. These are the
 differences with 95% intervals, all of which include 0:
 
 | gonet minus                      | Difference | 95% interval     |
@@ -24,17 +24,17 @@ differences with 95% intervals, all of which include 0:
 | scikit-learn gradient boosting   | +0.018     | −0.011 to +0.050 |
 | scikit-learn logistic regression | +0.023     | −0.010 to +0.064 |
 
-**Weight decay** made no difference on the test data, although it looked good before. We added it to gonet after the
-results above, and chose the value 1 on validation data from 0, 0.3, 1, 2, 4 and 10:
+**Weight decay** made no difference on the test data, although it looked promising on the validation data. We added it to gonet after the
+results above, and chose a value of 1 on the validation data, from 0, 0.3, 1, 2, 4 and 10:
 
 | gonet, 10 runs                 | Validation data | Test data | Lowest–highest on test data |
 |--------------------------------|-----------------|-----------|-----------------------------|
 | without weight decay (above)   | 0.750           | 0.804     | 0.797–0.815                 |
 | with weight decay 1            | 0.781           | 0.800     | 0.778–0.811                 |
 
-This is why the test data is kept apart: with only 57 frauds in the validation data, a setting can fit those well and
+This is why we keep the test data apart: with only 57 frauds in the validation data, a setting can fit those well and
 do no better on new ones. The second row used the test data for a second time, so it is slightly less reliable than the
-first. scikit-learn's network has a similar option, which was not used here.
+first. scikit-learn's network has a similar option, which we did not use.
 
 **Speed,** on an Apple M1 Max:
 
@@ -45,8 +45,8 @@ first. scikit-learn's network has a similar option, which was not used here.
 | scikit-learn logistic regression | 0.1 s  | 85 µs                   |
 | scikit-learn gradient boosting | 2 s      | 5,000 µs                |
 
-gonet trains on several CPU cores; with one it takes 5 s. It scores single transactions much faster, because each call to
-scikit-learn has a fixed cost. When scoring many at once, scikit-learn spreads that cost and the gap is far smaller.
+gonet trains on several CPU cores here; with one it takes 5 s. It scores single transactions much faster, because each
+call to scikit-learn has a fixed cost. When you score many at once, that cost is spread and the gap is far smaller.
 
 ## Run it
 
@@ -101,13 +101,13 @@ change `-address`.
   real use. A random split mixes the future into the training data, so its results cannot be compared with these.
 - **Duplicates.** 1,081 rows that are exact copies are removed first.
 - **Inputs.** The logarithm of the amount, and `V1` to `V28`, all standardized. The time is not used.
-- **Settings** were chosen on the validation data only, for all models.
+- **Settings.** We chose them on the validation data only, for all models.
 
 ## Limits
 
 - The data covers two days in 2013, so it says nothing about how fraud changes.
 - Its columns were anonymized by the authors. Real projects start with categories and missing values; see
-  [how gonet handles them](../../README.md#categories-and-missing-values).
+  [how gonet handles them](../../README.md#records-with-categories-and-missing-values).
 - gonet's small gap to scikit-learn's network comes from the random starting weights. With the same kind of starting
   weights, both did equally well on the validation data.
 

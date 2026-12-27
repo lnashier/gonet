@@ -137,7 +137,7 @@ func AveragePrecision(actual []bool, scores []float64) (float64, error) {
 // ROCAUC returns the area under the ROC curve: the chance that a random sample
 // that is true in actual has a higher score than a random one that is not,
 // where equal scores count half. 1 is perfect and 0.5 is as good as random.
-// When true samples are rare, AveragePrecision tells more.
+// When true samples are rare, prefer AveragePrecision.
 //
 // It returns ErrValue if the samples are all true or all false, as the result
 // is then undefined.

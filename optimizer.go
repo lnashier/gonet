@@ -5,8 +5,8 @@ import (
 	"math"
 )
 
-// Optimizer decides how training changes the weights. SGD and Adam implement
-// it; other packages cannot.
+// Optimizer decides how training changes the weights. Use SGD or Adam; other
+// packages cannot implement it.
 type Optimizer interface {
 	check() error
 	// start returns a function that updates params, which are laid out as by
@@ -15,7 +15,8 @@ type Optimizer interface {
 	start(params [][]float64) (step func(grads [][]float64))
 }
 
-// SGD is stochastic gradient descent.
+// SGD is stochastic gradient descent, with optional momentum. It needs more
+// tuning than Adam.
 type SGD struct {
 	LearningRate float64 // required
 	Momentum     float64 // from 0 up to, but not including, 1; 0 is off
@@ -58,19 +59,18 @@ func (o SGD) start(params [][]float64) func([][]float64) {
 	}
 }
 
-// Adam adapts the step size of each weight. The first four fields use the usual
-// defaults if they are zero.
+// Adam adapts the step size of each weight, and is a good first choice. The first
+// four fields use the defaults below if they are zero.
 type Adam struct {
 	LearningRate float64 // default 0.001
 	Beta1        float64 // default 0.9
 	Beta2        float64 // default 0.999
 	Epsilon      float64 // default 1e-8
 
-	// WeightDecay pulls all weights, but not biases, towards 0. This helps
-	// against learning accidents of the training data, and works best with
-	// scaled inputs; see Standardize. Each update shrinks the weights by
-	// LearningRate * WeightDecay of their value. 0 is off. Try 0.01, 0.1 and 1
-	// on validation data.
+	// WeightDecay pulls all weights, but not biases, towards 0. This can reduce
+	// overfitting, and works best with scaled inputs; see Standardize. Each
+	// update shrinks the weights by LearningRate * WeightDecay of their value.
+	// 0 is off. Compare 0.01, 0.1 and 1 on validation data.
 	WeightDecay float64
 }
 

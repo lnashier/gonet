@@ -11,7 +11,7 @@ import (
 
 const defaultBatchSize = 32
 
-// TrainConfig describes how to train a network.
+// TrainConfig describes how Fit trains a network.
 type TrainConfig struct {
 	Loss      Loss      // required
 	Optimizer Optimizer // required
@@ -27,7 +27,9 @@ type TrainConfig struct {
 	// validation loss. 0 is off.
 	Patience int
 
-	OnEpoch func(Epoch) // called after each epoch, if set
+	// OnEpoch is called after each epoch, if set. Training waits for it to
+	// return.
+	OnEpoch func(Epoch)
 }
 
 func (cfg TrainConfig) check(output Activation) error {
@@ -55,7 +57,7 @@ func (cfg TrainConfig) check(output Activation) error {
 	return nil
 }
 
-// Epoch reports on one pass over the training data.
+// Epoch reports on one pass over the training data. See TrainConfig.OnEpoch.
 type Epoch struct {
 	Number         int     // starts at 1
 	TrainLoss      float64 // average over the epoch, measured while the weights change
@@ -71,18 +73,23 @@ type Result struct {
 	Duration     time.Duration
 }
 
-// Fit trains the network on data, using several CPU cores if that is faster. The
-// number of cores does not change the result. Calling it again continues from the current
-// weights. The network must not be used by anything else until Fit returns.
+// Fit trains the network on data. It uses several CPU cores if there is enough
+// work; the number of cores does not change the result. No other goroutine may
+// use the network until Fit returns.
 //
-// With validation data, the network ends up with the weights of the epoch that
-// had the lowest validation loss.
+// With validation data, the network keeps the weights of the epoch that had the
+// lowest validation loss.
+//
+// Calling Fit again continues from the current weights, but the optimizer starts
+// over. The new weights are kept even if the ones from before the call had a
+// lower validation loss.
 //
 // When ctx is done, Fit stops after the current batch and returns ctx.Err().
 // The network keeps the weights of the best epoch, or the current weights if
-// there is no validation data or no epoch was completed. If training diverges,
-// it restores the weights from before the call and returns ErrDiverged; a lower
-// learning rate usually helps.
+// there is no validation data or no epoch was completed.
+//
+// If training diverges, Fit restores the weights from before the call and
+// returns ErrDiverged. Lowering the learning rate usually helps.
 func (nn *Network) Fit(ctx context.Context, data Dataset, cfg TrainConfig) (Result, error) {
 	start := time.Now()
 	if err := cfg.check(nn.output().activation); err != nil {

@@ -19,7 +19,8 @@ const (
 
 // modelFile is the content of a model file. Version 2 added scaling and version
 // 3 added the encoder. A file has the oldest version that covers its content, so
-// that older versions of this package can read it if possible. A change that they would misread needs a new version.
+// that older versions of this package can read it if possible. A change that they
+// would misread needs a new version.
 type modelFile struct {
 	Format        string        `json:"format"`
 	Version       int           `json:"version"`
@@ -127,7 +128,7 @@ func (n *numbers) UnmarshalJSON(data []byte) error {
 	return json.Unmarshal(data, (*[]float64)(n))
 }
 
-// Save writes the network to w as JSON.
+// Save writes the network to w as JSON, including its scaling and encoder.
 func (nn *Network) Save(w io.Writer) error {
 	m := modelFile{
 		Format:        modelFormat,
@@ -151,7 +152,8 @@ func (nn *Network) Save(w io.Writer) error {
 	return nil
 }
 
-// Load reads a network written by Save. It reads r to the end.
+// Load reads a network written by Save. It reads r to the end, so limit the size
+// of files that you do not trust. It returns ErrModel if the content is invalid.
 func Load(r io.Reader) (*Network, error) {
 	data, err := io.ReadAll(r)
 	if err != nil {
@@ -281,7 +283,8 @@ func (nn *Network) saveFile(name string) (err error) {
 	return os.Rename(tmp, name)
 }
 
-// LoadFile reads a network from a file written by SaveFile.
+// LoadFile reads a network from a file written by SaveFile. It returns ErrModel if
+// the content is invalid.
 func LoadFile(name string) (*Network, error) {
 	f, err := os.Open(name)
 	if err != nil {

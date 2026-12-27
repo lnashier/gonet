@@ -16,7 +16,8 @@ type Scaling struct {
 
 // Standardize returns the scaling that gives each column of data, which holds
 // inputs or targets, a mean of 0 and a standard deviation of 1. A column that
-// is constant becomes 0.
+// is constant becomes 0, but values that differ from it later are not scaled
+// down. Leave such columns out.
 //
 // Use only training data: a scaling that has seen validation or test data makes
 // results on them look better than they are.

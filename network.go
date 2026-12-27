@@ -1,5 +1,15 @@
 // Package gonet trains small feedforward neural networks and runs them inside
-// Go programs, without cgo or other dependencies.
+// Go programs. It is meant for tabular data and uses only the standard library.
+//
+// Create a network with [New], train it with [Network.Fit] and use it with
+// [Network.Predict]. [Network.SaveFile] and [LoadFile] store it between runs.
+//
+// Networks learn best from inputs of similar size. For plain numbers, set
+// Config.Scaling to the result of [Standardize]. For records with categories or
+// missing values, use an [Encoder] and [Network.PredictRecord]. Both are saved
+// with the network, so that predictions prepare inputs the same way as training.
+//
+// Check errors with errors.Is and the variables below, such as [ErrShape].
 package gonet
 
 import (
@@ -12,27 +22,28 @@ import (
 // maxParams limits the weights and biases of a network to 1 GB of memory.
 const maxParams = 1 << 27
 
-// Layer describes one layer of a network.
+// Layer describes one layer of a network. Every node in it is connected to all
+// nodes of the layer before.
 type Layer struct {
-	Size       int
+	Size       int        // number of nodes; required
 	Activation Activation // required
 }
 
-// Config describes a network.
+// Config describes the network that New creates.
 type Config struct {
-	Inputs int     // values in one input; can be left out with an Encoder
+	Inputs int     // number of values in one input; optional with an Encoder
 	Layers []Layer // hidden layers, then the output layer
 	Seed   uint64  // for the starting weights; 0 picks a random seed
 
 	// Scaling is applied to every input. It is optional; see Standardize.
 	Scaling Scaling
-	// Encoder is saved with the network, so that PredictRecord can take records.
-	// It is optional, and cannot be combined with Scaling, because it already
-	// scales the inputs. Fit and Predict take inputs that it has encoded.
+	// Encoder lets PredictRecord take records, and is saved with the network.
+	// Fit, Evaluate and Predict still take encoded inputs. It is optional, and
+	// cannot be combined with Scaling because it already scales numbers.
 	Encoder *Encoder
-	// TargetScaling is applied to every target when training, and undone by
-	// Predict, so that both use the original units. Losses are measured on the
-	// scaled values. It is optional and requires a Linear output layer.
+	// TargetScaling is applied to every target during training and undone by
+	// Predict, so both use the original units. Losses are measured on the scaled
+	// values. It is optional and requires a Linear output layer.
 	TargetScaling Scaling
 }
 
@@ -85,8 +96,10 @@ func (cfg Config) validate() error {
 	return nil
 }
 
-// Network is a feedforward neural network. Any number of goroutines may
-// predict with it at the same time.
+// Network is a feedforward neural network. Create one with New or Load.
+//
+// Multiple goroutines may use a Network at the same time, except while Fit is
+// training it. To train while predicting, train a Clone.
 type Network struct {
 	inputs int
 	layers []layer
@@ -103,7 +116,8 @@ type layer struct {
 	biases     []float64 // one per node
 }
 
-// New creates a network with random starting weights.
+// New creates an untrained network with random starting weights. It returns
+// ErrConfig if cfg is invalid.
 func New(cfg Config) (*Network, error) {
 	if cfg.Encoder != nil && cfg.Inputs == 0 {
 		cfg.Inputs = cfg.Encoder.size
@@ -151,7 +165,9 @@ func newLayer(inputs int, cfg Layer, rng *rand.Rand) layer {
 	return l
 }
 
-// Predict returns the network's output for one input.
+// Predict returns the network's output for one input, with one value per node of
+// the output layer. It returns ErrShape if input has the wrong length, and
+// ErrValue if it contains NaN or an infinite value.
 func (nn *Network) Predict(input []float64) ([]float64, error) {
 	if err := nn.checkInput(input); err != nil {
 		return nil, fmt.Errorf("gonet: %w", err)
@@ -176,13 +192,13 @@ func (nn *Network) PredictRecord(r Record) ([]float64, error) {
 	return nn.Predict(input)
 }
 
-// Encoder returns the network's encoder, or nil if it has none. It is needed to
-// train a loaded network on more records.
+// Encoder returns the network's encoder, or nil if it has none. Use it to encode
+// more training data for a network that was loaded from a file.
 func (nn *Network) Encoder() *Encoder { return nn.encoder }
 
 // PredictBatch returns the network's output for each input, using several CPU
-// cores if that is faster. If any input is invalid it returns an error and no
-// outputs.
+// cores if there is enough work. If any input is invalid, it returns an error and
+// no outputs.
 func (nn *Network) PredictBatch(inputs [][]float64) ([][]float64, error) {
 	for i, input := range inputs {
 		if err := nn.checkInput(input); err != nil {
@@ -207,7 +223,8 @@ func (nn *Network) PredictBatch(inputs [][]float64) ([][]float64, error) {
 	return outputs, nil
 }
 
-// Clone returns an independent copy of the network.
+// Clone returns an independent copy of the network. Training one does not affect
+// the other.
 func (nn *Network) Clone() *Network {
 	c := *nn
 	c.layers = slices.Clone(nn.layers)

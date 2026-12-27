@@ -11,9 +11,9 @@ import (
 // Record is one sample before encoding, such as a decoded JSON object: a value
 // for each column, by name.
 //
-// A Number column takes any Go number, or a bool, which counts as 0 or 1. A
-// Category column takes a string. A value is missing if it is nil, NaN, an
-// empty string or not in the record.
+// A Number column takes any built-in integer or float type, or a bool, which
+// counts as 0 or 1. A Category column takes a string, compared exactly. A value
+// is missing if it is nil, NaN, an empty string or not in the record.
 type Record map[string]any
 
 // ColumnType is the kind of values in a column.
@@ -24,7 +24,7 @@ const (
 	Category ColumnType = "category" // a name or a code, such as a country
 )
 
-// Column describes one value of a Record.
+// Column describes one value of each Record.
 type Column struct {
 	Name string
 	Type ColumnType
@@ -42,7 +42,8 @@ type Column struct {
 // becomes 0, the average. A category becomes one value per category, which is
 // 1 for the record's own category and 0 for the others. An unknown category
 // gives all zeros. If a column had missing values in the training data, one
-// more value tells if it is missing.
+// more value tells if it is missing; otherwise a missing value looks like the
+// average number or an unknown category.
 type Encoder struct {
 	columns []encodedColumn
 	names   map[string]bool
@@ -260,8 +261,8 @@ func toNumber(value any) (float64, bool) {
 // Size returns the number of values that Encode returns.
 func (e *Encoder) Size() int { return e.size }
 
-// Encode returns the network input for a record. A name that is not a column
-// is an error, because it is often a typing mistake.
+// Encode returns the network input for a record. It returns ErrShape if the record
+// has a name that is not a column, because that is often a typing mistake.
 func (e *Encoder) Encode(r Record) ([]float64, error) {
 	input, err := e.encode(r)
 	if err != nil {
