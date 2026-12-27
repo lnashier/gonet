@@ -15,6 +15,9 @@ var (
 	// ErrModel means that a model file is damaged, or from a newer version of
 	// this package.
 	ErrModel = errors.New("invalid model file")
+	// ErrUnsupported means that an ONNX model is valid, but contains something
+	// that gonet does not have.
+	ErrUnsupported = errors.New("unsupported model")
 	// ErrDiverged means that the loss or the weights grew without limit during
 	// training. A lower learning rate usually helps.
 	ErrDiverged = errors.New("training diverged")

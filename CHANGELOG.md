@@ -2,6 +2,14 @@
 
 This file lists the changes that matter to users of gonet. Until v1.0, a new minor version may change the API.
 
+## Unreleased
+
+### Added
+
+- `ImportONNX` reads simple feedforward networks from PyTorch, scikit-learn and gonet itself.
+- `Network.WithOutput` adds the last activation that many PyTorch models leave out.
+- `ErrUnsupported`, for ONNX models that gonet cannot represent.
+
 ## v0.1.0 (2026-12-27)
 
 This version replaces the whole API of v0.0.1. See

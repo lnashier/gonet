@@ -9,7 +9,8 @@ We fix security problems in the newest version only.
 
 ## Use gonet safely
 
-- **Model files:** `Load` checks a file and returns `ErrModel` if it is invalid, but reads all of it into memory first. If
+- **Model files:** `Load` and `ImportONNX` check a file and return an error if it is invalid, but read all of it into
+  memory first. If
   a file comes from someone you don't trust, limit its size, for example with `io.LimitReader`. A valid model can still
   give harmful predictions, so load only models whose origin you know.
 - **Input data:** `Predict` and `PredictRecord` return an error for invalid values, so you can pass them data from

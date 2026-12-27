@@ -8,7 +8,8 @@ import (
 )
 
 // ExportONNX writes the network to w in the ONNX format, which other tools and
-// languages can run. It cannot be loaded again; use Save for that.
+// languages can run. ImportONNX can read it again, but only Save keeps all
+// numbers exactly.
 //
 // The model has an input named "input" and an output named "output", each with
 // a row per sample. Scaling is part of the model, but an Encoder is not: such a

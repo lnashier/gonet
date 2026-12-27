@@ -45,7 +45,7 @@ logistic regression. The differences were too small to rank them; see
 | Images, audio or text                                | PyTorch or a pretrained model                  |
 | GPUs, or networks with many millions of weights      | PyTorch or JAX                                 |
 | The best score on tabular data, whatever the tooling | Try gradient boosting, such as XGBoost, as well |
-| To run a model that was trained elsewhere            | An ONNX runtime; gonet exports ONNX but cannot import it |
+| To run image, language or tree models trained elsewhere | An ONNX runtime; gonet imports [simple networks](#exchange-models-with-other-tools) only |
 
 ## Install
 
@@ -262,15 +262,46 @@ nn, err := gonet.LoadFile("models/fraud.json")
 The file is JSON and holds the weights, scaling and encoder. `Save` and `Load` do the same with an `io.Writer` and an
 `io.Reader`. New versions of gonet read the files of older ones, from version 1 of the file format.
 
-To run a network outside Go, export it with `nn.ExportONNX(w)`. The ONNX model includes `Scaling` but not the `Encoder`,
-and uses 32-bit numbers. Inputs that are large but differ little, such as Unix timestamps, lose precision; subtract a
-fixed start time before you train.
+### Exchange models with other tools
+
+You can train in Python and predict in Go. Export your model to [ONNX](https://onnx.ai), then import it:
+
+```go
+file, err := os.Open("model.onnx")
+if err != nil {
+	return err
+}
+defer file.Close()
+nn, err := gonet.ImportONNX(file)
+```
+
+The result is a normal network: you can use it, save it as JSON and train it further.
+
+| Can be imported                                                                 | Returns `ErrUnsupported`                          |
+|---------------------------------------------------------------------------------|---------------------------------------------------|
+| PyTorch networks of `Linear`, `ReLU`, `Tanh`, `Sigmoid`, `Softmax` and `Dropout` | other activations, such as `LeakyReLU`            |
+| scikit-learn `MLPClassifier` and `MLPRegressor` with one target                 | logistic regression, decision trees               |
+| these in a pipeline with `StandardScaler`                                       | other preprocessing, such as one-hot encoding     |
+| networks that gonet exported                                                    | convolutions, skip connections, several inputs    |
+
+- **PyTorch classifiers** often leave out the last activation, because the loss contains it. Add it with
+  `nn.WithOutput(gonet.Softmax)`, or `gonet.Sigmoid` for yes or no.
+- **scikit-learn classifiers with two classes** give one output: the probability of the second class.
+- **PyTorch's newer exporter** writes weights to a second file by default. Pass `external_data=False` to
+  `torch.onnx.export` to keep them in one.
+
+We test this with files from PyTorch 2.16 and scikit-learn 1.10.
+
+In the other direction, `nn.ExportONNX(w)` writes a network for use outside Go. The ONNX model includes `Scaling` but not
+the `Encoder`, and uses 32-bit numbers. Inputs that are large but differ little, such as Unix timestamps, lose precision;
+subtract a fixed start time before you train.
 
 ## Run in production
 
 - **Concurrency:** any number of goroutines can predict with one network at the same time. Nothing else may use a
   network while `Fit` trains it. To retrain without downtime, train `nn.Clone()` and then switch to it.
-- **Errors:** check them with `errors.Is` against `ErrConfig`, `ErrShape`, `ErrValue`, `ErrModel` and `ErrDiverged`.
+- **Errors:** check them with `errors.Is` against `ErrConfig`, `ErrShape`, `ErrValue`, `ErrModel`, `ErrUnsupported` and
+  `ErrDiverged`.
   `ErrShape` and `ErrValue` mean that the data is wrong, so a service can answer those with status 400.
 - **CPU:** `Fit`, `Evaluate` and `PredictBatch` use several cores when there is enough work, up to `GOMAXPROCS`.
   `Predict` and `PredictRecord` use one.
