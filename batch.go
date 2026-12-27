@@ -154,20 +154,31 @@ func (b *batch) gradient(data Dataset, order []int, grads [][]float64, total flo
 		block := rest[:min(len(b.samples), len(rest))]
 		rest = rest[len(block):]
 		n := len(block)
-		parallel(n, 2*n*b.params, func(from, to int) {
-			for k := from; k < to; k++ {
-				b.forward(k, data.Inputs[block[k]], data.Targets[block[k]])
-				b.backward(k, scale)
-			}
-		})
+		if c := cores(n, 2*n*b.params); c == 1 {
+			b.forwardBackward(0, n, data, block, scale)
+		} else {
+			parallel(c, n, func(from, to int) { b.forwardBackward(from, to, data, block, scale) })
+		}
 		for i, l := range b.nn.layers {
-			parallel(len(l.biases), n*len(l.weights), func(from, to int) {
-				b.addGradient(i, from, to, n, grads)
-			})
+			nodes := len(l.biases)
+			if c := cores(nodes, n*len(l.weights)); c == 1 {
+				b.addGradient(i, 0, nodes, n, grads)
+			} else {
+				parallel(c, nodes, func(from, to int) { b.addGradient(i, from, to, n, grads) })
+			}
 		}
 		total = b.addLosses(total, n)
 	}
 	return total
+}
+
+// forwardBackward calls forward and backward for the samples in the range from,
+// to of block, which holds their indexes in data.
+func (b *batch) forwardBackward(from, to int, data Dataset, block []int, scale float64) {
+	for k := from; k < to; k++ {
+		b.forward(k, data.Inputs[block[k]], data.Targets[block[k]])
+		b.backward(k, scale)
+	}
 }
 
 // averageLoss predicts every sample in data and returns the average loss.
@@ -175,7 +186,7 @@ func (b *batch) averageLoss(data Dataset) float64 {
 	total := 0.0
 	for first := 0; first < len(data.Inputs); first += len(b.samples) {
 		n := min(len(b.samples), len(data.Inputs)-first)
-		parallel(n, n*b.params, func(from, to int) {
+		parallel(cores(n, n*b.params), n, func(from, to int) {
 			for k := from; k < to; k++ {
 				b.forward(k, data.Inputs[first+k], data.Targets[first+k])
 			}

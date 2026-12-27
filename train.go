@@ -138,6 +138,11 @@ func (nn *Network) fit(ctx context.Context, data Dataset, cfg TrainConfig) (Resu
 		start := time.Now()
 		trainLoss, err := t.epoch(ctx)
 		if err != nil {
+			// The last step before ctx was done may have made the weights
+			// infinite. That does not matter if a best epoch replaces them.
+			if (best == nil || result.BestEpoch == 0) && !nn.finite() {
+				return Result{Epochs: result.Epochs}, fmt.Errorf("gonet: %w in epoch %d", ErrDiverged, number)
+			}
 			return result, err
 		}
 		validationLoss := math.NaN()

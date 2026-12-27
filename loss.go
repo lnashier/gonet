@@ -149,7 +149,7 @@ func (nn *Network) output() *layer {
 
 // Evaluate returns the average loss of the network's predictions for data. It
 // does not change the network. With Config.TargetScaling, the loss is measured on
-// the scaled values.
+// the scaled values. It returns ErrValue if the loss is not finite.
 func (nn *Network) Evaluate(data Dataset, loss Loss) (float64, error) {
 	if err := loss.check(nn.output().activation); err != nil {
 		return 0, fmt.Errorf("gonet: %w", err)
@@ -157,5 +157,10 @@ func (nn *Network) Evaluate(data Dataset, loss Loss) (float64, error) {
 	if err := nn.checkData(data, loss); err != nil {
 		return 0, fmt.Errorf("gonet: %w", err)
 	}
-	return newBatch(nn, loss, len(data.Inputs)).averageLoss(data), nil
+	average := newBatch(nn, loss, len(data.Inputs)).averageLoss(data)
+	if !finite(average) {
+		return 0, fmt.Errorf("gonet: %w: the loss is %v, because an input, a target or the weights are too large",
+			ErrValue, average)
+	}
+	return average, nil
 }

@@ -279,6 +279,38 @@ func TestFitCancelWithinEpoch(t *testing.T) {
 	}
 }
 
+// A step can make the weights infinite just before ctx is done. The network must
+// stay usable then.
+func TestFitCancelAfterDiverging(t *testing.T) {
+	data := Dataset{Inputs: [][]float64{{1e10}, {1e10}}, Targets: [][]float64{{1}, {1}}}
+	cfg := TrainConfig{Loss: MeanSquaredError, Optimizer: SGD{LearningRate: 1e300}, Epochs: 5, BatchSize: 1}
+	for _, validation := range []*Dataset{nil, &data} {
+		nn := identity(1, Linear)
+		cfg.Validation = validation
+		result, err := nn.Fit(&countdown{t.Context(), 1}, data, cfg)
+		if !errors.Is(err, ErrDiverged) || result.Epochs != 0 {
+			t.Errorf("Fit = %+v, %v, want ErrDiverged", result, err)
+		}
+		if got := slices.Concat(nn.params()...); !slices.Equal(got, []float64{1, 0}) {
+			t.Errorf("weight and bias = %v, want the ones from before Fit", got)
+		}
+	}
+
+	// After a good epoch, its weights are kept as with any other cancelled Fit.
+	// The first epoch has a loss of 0, so it changes nothing.
+	nn := identity(1, Linear)
+	data = Dataset{Inputs: [][]float64{{0}, {1e10}}, Targets: [][]float64{{0}, {1e10}}}
+	cfg.Validation, cfg.NoShuffle = &data, true
+	cfg.OnEpoch = func(Epoch) { data.Targets[0][0] = 1e100 }
+	result, err := nn.Fit(&countdown{t.Context(), 3}, data, cfg)
+	if !errors.Is(err, context.Canceled) || result.BestEpoch != 1 {
+		t.Errorf("Fit = %+v, %v, want context.Canceled and best epoch 1", result, err)
+	}
+	if got := slices.Concat(nn.params()...); !slices.Equal(got, []float64{1, 0}) {
+		t.Errorf("weight and bias = %v, want those of the best epoch", got)
+	}
+}
+
 func TestFitDiverges(t *testing.T) {
 	data := Dataset{Inputs: [][]float64{{10}, {-10}}, Targets: [][]float64{{1}, {0}}}
 	for name, cfg := range map[string]TrainConfig{
@@ -350,4 +382,33 @@ func BenchmarkFitSample(b *testing.B) {
 	}
 	b.ResetTimer()
 	fit(b, nn, data, TrainConfig{Loss: BinaryCrossEntropy, Optimizer: Adam{}, Epochs: max(1, b.N/320)})
+}
+
+func BenchmarkFitSmall(b *testing.B) {
+	for _, size := range []struct {
+		name            string
+		inputs, samples int
+		hidden          []Layer
+	}{
+		{"xor", 2, 4, []Layer{{8, Tanh}}},
+		{"table", 30, 32, []Layer{{32, ReLU}, {16, ReLU}}},
+		{"wide-table", 100, 32, []Layer{{64, ReLU}, {32, ReLU}}},
+	} {
+		b.Run(size.name, func(b *testing.B) {
+			nn := mustNew(b, Config{Inputs: size.inputs, Layers: append(size.hidden, Layer{1, Sigmoid}), Seed: 1})
+			var data Dataset
+			for i := range size.samples {
+				input := make([]float64, size.inputs)
+				for j := range input {
+					input[j] = rand.NormFloat64()
+				}
+				data.Inputs = append(data.Inputs, input)
+				data.Targets = append(data.Targets, []float64{float64(i % 2)})
+			}
+			b.ReportAllocs()
+			b.ResetTimer()
+			// Each epoch is one batch.
+			fit(b, nn, data, TrainConfig{Loss: BinaryCrossEntropy, Optimizer: Adam{}, Epochs: b.N})
+		})
+	}
 }

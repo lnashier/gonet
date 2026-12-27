@@ -167,7 +167,8 @@ func newLayer(inputs int, cfg Layer, rng *rand.Rand) layer {
 
 // Predict returns the network's output for one input, with one value per node of
 // the output layer. It returns ErrShape if input has the wrong length, and
-// ErrValue if it contains NaN or an infinite value.
+// ErrValue if it contains NaN or an infinite value, or is so large that the
+// output would.
 func (nn *Network) Predict(input []float64) ([]float64, error) {
 	if err := nn.checkInput(input); err != nil {
 		return nil, fmt.Errorf("gonet: %w", err)
@@ -210,7 +211,7 @@ func (nn *Network) PredictBatch(inputs [][]float64) ([][]float64, error) {
 	for _, l := range nn.layers {
 		weights += len(l.weights)
 	}
-	parallel(len(inputs), len(inputs)*weights, func(from, to int) {
+	parallel(cores(len(inputs), len(inputs)*weights), len(inputs), func(from, to int) {
 		for i := from; i < to; i++ {
 			outputs[i], errs[i] = nn.predict(inputs[i])
 		}
@@ -255,10 +256,10 @@ func (nn *Network) predict(input []float64) ([]float64, error) {
 	}
 	if !nn.targetScaling.isZero() {
 		nn.targetScaling.revert(input)
-		for i, y := range input {
-			if !finite(y) {
-				return nil, fmt.Errorf("%w: output %d is too large after undoing the scaling", ErrValue, i)
-			}
+	}
+	for i, y := range input {
+		if !finite(y) {
+			return nil, fmt.Errorf("%w: output %d is %v, because the input or the weights are too large", ErrValue, i, y)
 		}
 	}
 	return input, nil

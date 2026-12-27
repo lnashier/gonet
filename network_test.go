@@ -200,6 +200,44 @@ func TestPredictRejectsInvalidInput(t *testing.T) {
 	}
 }
 
+// Large but finite inputs can overflow inside the network. That must be an
+// error, and not an output or a loss that is NaN or infinite.
+func TestOverflowIsReported(t *testing.T) {
+	const huge = math.MaxFloat64
+	for _, tt := range []struct {
+		output Activation
+		loss   Loss
+		target []float64
+	}{
+		{Linear, MeanSquaredError, []float64{0, 0}},
+		{Sigmoid, BinaryCrossEntropy, []float64{0, 0}},
+		{Softmax, CrossEntropy, []float64{1, 0}},
+	} {
+		// The hidden sums are infinite, and the output sums infinity minus infinity.
+		nn := mustNew(t, Config{Inputs: 2, Layers: []Layer{{2, Linear}, {2, tt.output}}})
+		nn.layers[0].weights = []float64{1, 1, 1, 1}
+		nn.layers[1].weights = []float64{1, -1, 1, -1}
+
+		input := []float64{huge, huge}
+		if output, err := nn.Predict(input); !errors.Is(err, ErrValue) || output != nil {
+			t.Errorf("%s: Predict = %v, %v, want ErrValue", tt.output, output, err)
+		}
+		if outputs, err := nn.PredictBatch([][]float64{{1, 1}, input}); !errors.Is(err, ErrValue) || outputs != nil {
+			t.Errorf("%s: PredictBatch = %v, %v, want ErrValue", tt.output, outputs, err)
+		}
+		data := Dataset{Inputs: [][]float64{{1, 1}, input}, Targets: [][]float64{tt.target, tt.target}}
+		if loss, err := nn.Evaluate(data, tt.loss); !errors.Is(err, ErrValue) || loss != 0 {
+			t.Errorf("%s: Evaluate = %v, %v, want ErrValue", tt.output, loss, err)
+		}
+	}
+
+	// The output is finite here, but its squared error is not.
+	nn := identity(1, Linear)
+	if loss, err := nn.Evaluate(Dataset{Inputs: [][]float64{{1e200}}, Targets: [][]float64{{0}}}, MeanSquaredError); !errors.Is(err, ErrValue) || loss != 0 {
+		t.Errorf("Evaluate = %v, %v, want ErrValue", loss, err)
+	}
+}
+
 func TestClone(t *testing.T) {
 	nn := mustNew(t, Config{Inputs: 2, Layers: []Layer{{3, Sigmoid}, {1, Linear}}, Seed: 1})
 	c := nn.Clone()

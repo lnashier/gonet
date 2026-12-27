@@ -14,7 +14,7 @@ func TestParallel(t *testing.T) {
 		for _, work := range []int{0, 2 * minWork, 100 * minWork} {
 			var mu sync.Mutex
 			calls := make([]int, n)
-			parallel(n, work, func(from, to int) {
+			parallel(cores(n, work), n, func(from, to int) {
 				mu.Lock()
 				defer mu.Unlock()
 				for i := from; i < to; i++ {

@@ -38,9 +38,13 @@ func (o SGD) start(params [][]float64) func([][]float64) {
 		return func(grads [][]float64) {
 			shrinkWeights(params, o.LearningRate*o.WeightDecay)
 			for i, p := range params {
-				parallel(len(p), len(p), func(from, to int) {
-					addScaled(p[from:to], -o.LearningRate, grads[i][from:to])
-				})
+				if c := cores(len(p), len(p)); c == 1 {
+					addScaled(p, -o.LearningRate, grads[i])
+				} else {
+					parallel(c, len(p), func(from, to int) {
+						addScaled(p[from:to], -o.LearningRate, grads[i][from:to])
+					})
+				}
 			}
 		}
 	}
@@ -48,14 +52,22 @@ func (o SGD) start(params [][]float64) func([][]float64) {
 	return func(grads [][]float64) {
 		shrinkWeights(params, o.LearningRate*o.WeightDecay)
 		for i, p := range params {
-			v := velocity[i]
-			parallel(len(p), 2*len(p), func(from, to int) {
-				for j := from; j < to; j++ {
-					v[j] = o.Momentum*v[j] + grads[i][j]
-					p[j] -= o.LearningRate * v[j]
-				}
-			})
+			if c := cores(len(p), 2*len(p)); c == 1 {
+				o.update(p, velocity[i], grads[i])
+			} else {
+				parallel(c, len(p), func(from, to int) {
+					o.update(p[from:to], velocity[i][from:to], grads[i][from:to])
+				})
+			}
 		}
+	}
+}
+
+// update takes a step with momentum for some of the params.
+func (o SGD) update(params, velocity, grads []float64) {
+	for i, g := range grads {
+		velocity[i] = o.Momentum*velocity[i] + g
+		params[i] -= o.LearningRate * velocity[i]
 	}
 }
 
@@ -120,15 +132,23 @@ func (o Adam) start(params [][]float64) func([][]float64) {
 		squareFix := 1 / (1 - math.Pow(o.Beta2, steps))
 		for i, p := range params {
 			// Square roots and divisions take as long as many multiplications.
-			parallel(len(p), 8*len(p), func(from, to int) {
-				p, m, s, grads := p[from:to], mean[i][from:to], square[i][from:to], grads[i][from:to]
-				for j, g := range grads {
-					m[j] = o.Beta1*m[j] + (1-o.Beta1)*g
-					s[j] = o.Beta2*s[j] + (1-o.Beta2)*g*g
-					p[j] -= o.LearningRate * m[j] * meanFix / (math.Sqrt(s[j]*squareFix) + o.Epsilon)
-				}
-			})
+			if c := cores(len(p), 8*len(p)); c == 1 {
+				o.update(p, mean[i], square[i], grads[i], meanFix, squareFix)
+			} else {
+				parallel(c, len(p), func(from, to int) {
+					o.update(p[from:to], mean[i][from:to], square[i][from:to], grads[i][from:to], meanFix, squareFix)
+				})
+			}
 		}
+	}
+}
+
+// update takes a step for some of the params.
+func (o Adam) update(params, mean, square, grads []float64, meanFix, squareFix float64) {
+	for i, g := range grads {
+		mean[i] = o.Beta1*mean[i] + (1-o.Beta1)*g
+		square[i] = o.Beta2*square[i] + (1-o.Beta2)*g*g
+		params[i] -= o.LearningRate * mean[i] * meanFix / (math.Sqrt(square[i]*squareFix) + o.Epsilon)
 	}
 }
 
