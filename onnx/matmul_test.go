@@ -194,7 +194,7 @@ func TestPrepareWeights(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	got, err := m.Run(map[string]Tensor{"x": x})
+	got, err := m.Run(t.Context(), map[string]Tensor{"x": x})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -222,7 +222,7 @@ func TestRunOnCores(t *testing.T) {
 	var want []float32
 	for _, cores := range []int{1, 2, 3, 8} {
 		withCores(cores, func() {
-			out, err := m.Run(map[string]Tensor{"x": x})
+			out, err := m.Run(t.Context(), map[string]Tensor{"x": x})
 			if err != nil {
 				t.Fatal(err)
 			}

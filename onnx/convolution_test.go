@@ -109,7 +109,7 @@ func TestPreparedConvolution(t *testing.T) {
 			var got, want map[string]Tensor
 			for _, cores := range []int{1, 5} {
 				withCores(cores, func() {
-					out, err := mustLoad(t, merged).Run(x)
+					out, err := mustLoad(t, merged).Run(t.Context(), x)
 					if err != nil {
 						t.Fatal(err)
 					}
@@ -119,7 +119,7 @@ func TestPreparedConvolution(t *testing.T) {
 					got = out
 				})
 			}
-			want, err := mustLoad(t, steps).Run(x)
+			want, err := mustLoad(t, steps).Run(t.Context(), x)
 			if err != nil {
 				t.Fatal(err)
 			}

@@ -47,7 +47,7 @@ logistic regression. The differences were too small to rank them; see
 | You need                                             | Consider                                       |
 |------------------------------------------------------|------------------------------------------------|
 | To train on images, audio or text                    | PyTorch or a pretrained model                  |
-| GPUs, or networks with many millions of weights      | PyTorch or JAX                                 |
+| To train on GPUs, or networks with many millions of weights | PyTorch or JAX                          |
 | The best score on tabular data, whatever the tooling | Try gradient boosting, such as XGBoost, as well |
 | To run tree models or chatbots                       | An ONNX runtime, or a tool made for them       |
 
@@ -323,7 +323,7 @@ batch, err := words.Encode(256, "How do I reset my password?", "Where is my parc
 if err != nil {
 	return err
 }
-outputs, err := model.Run(map[string]onnx.Tensor{
+outputs, err := model.Run(ctx, map[string]onnx.Tensor{
 	"input_ids":      onnx.Ints(batch.IDs, batch.Shape...),
 	"attention_mask": onnx.Ints(batch.Mask, batch.Shape...),
 	"token_type_ids": onnx.Ints(batch.Types, batch.Shape...),
@@ -334,8 +334,8 @@ if err != nil {
 states := outputs["last_hidden_state"].Floats()
 ```
 
-`model.Inputs()` and `model.Outputs()` tell you the names. Any number of goroutines can use one model
-and one tokenizer.
+`model.Inputs()` and `model.Outputs()` tell you the names. Any number of goroutines can use one model and one tokenizer.
+When `ctx` is done, for example because a user has gone, `Run` stops early.
 
 We tested all-MiniLM-L6-v2, bge-small-en-v1.5, DistilBERT and bert-base-uncased. Their results match `onnxruntime`, and
 on one core of an Apple M1 Max, they take 4% less to 11% more time for a text of 128 word parts. On eight cores, they
@@ -349,7 +349,8 @@ take about twice as long; see [the comparison](examples/embeddings/README.md#res
 - **Other models** work if they use only the operators that the package has. If not, `LoadFile` returns `ErrUnsupported`
   with the names of those that are missing. Models with 8-bit or 16-bit numbers, or with weights in a second file, are not
   supported.
-- **Memory:** a model takes about as much as its file.
+- **Memory:** a model takes about as much as its file. While it is loaded, it briefly needs more: 204 MB for a file of
+  90 MB.
 - **Files you don't trust:** a damaged file gives an error, but a model can ask for a lot of memory and time. Load only
   models from sources you trust.
 
@@ -364,13 +365,13 @@ model, err := onnx.LoadFile("model.onnx")
 if err != nil {
 	return err
 }
-outputs, err := model.Run(map[string]onnx.Tensor{
+outputs, err := model.Run(ctx, map[string]onnx.Tensor{
 	"pixel_values": onnx.Floats(pixels, 1, 3, 224, 224), // one image, 3 colors, height, width
 })
 ```
 
-We tested MobileNetV4, EfficientNet-Lite4, ResNet-50, YOLOS, DINOv2 and ViT. Their results match `onnxruntime`. On one core
-of an Apple M1 Max, they take between 14% less and 16% more time; MobileNetV4 needs 9 ms for a photo. On eight cores, they
+We tested MobileNetV4, EfficientNet-Lite4, ResNet-50, YOLOS, DINOv2 and ViT. Their results match `onnxruntime`. On one
+core of an Apple M1 Max, they take between 14% less and 16% more time; MobileNetV4 needs 9 ms for a photo. On eight cores, they
 take 1.1 to 2.8 times as long; see [the comparison](examples/photos/README.md#results).
 
 - **Photos to numbers:** models take the colors as numbers, prepared as in training. The
@@ -385,12 +386,12 @@ take 1.1 to 2.8 times as long; see [the comparison](examples/photos/README.md#re
 - **Concurrency:** any number of goroutines can predict with one network at the same time. Nothing else may use a
   network while `Fit` trains it. To retrain without downtime, train `nn.Clone()` and then switch to it.
 - **Errors:** check them with `errors.Is` against `ErrConfig`, `ErrShape`, `ErrValue`, `ErrModel`, `ErrUnsupported` and
-  `ErrDiverged`.
-  `ErrShape` and `ErrValue` mean that the data is wrong, so a service can answer those with status 400.
-- **CPU:** `onnx.Model.Run`, `Fit`, `Evaluate` and `PredictBatch` use several cores when there is enough work, up to `GOMAXPROCS`.
-  `Predict` and `PredictRecord` use one.
+  `ErrDiverged`. `ErrShape` and `ErrValue` mean that the data is wrong, so a service can answer those with status 400.
+- **CPU:** `Fit`, `Evaluate`, `PredictBatch` and `Run` in package `onnx` use several cores when there is enough work, up to
+  `GOMAXPROCS`. `Predict` and `PredictRecord` use one.
 - **Vector instructions:** on ARM64, and on x86-64 with AVX2, the innermost loops are written in Go assembly. This needs
-  no cgo, and does not change any result, except for rounding in the `onnx` package. Build with `-tags purego` to use ordinary Go everywhere.
+  no cgo. In `gonet`, it does not change any result, and in `onnx` only by rounding. Build with `-tags purego` to use
+  ordinary Go everywhere.
 - **Logs:** gonet prints nothing. Use `OnEpoch` to follow the training.
 
 The [fraud example](examples/fraud/README.md#score-a-transaction) has a small HTTP service that shows these together.

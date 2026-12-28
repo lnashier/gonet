@@ -38,15 +38,18 @@ We keep gonet small. A change fits well if it:
 To measure speed:
 
 ```shell
-go test -run '^$' -bench . -benchmem .
+go test -run '^$' -bench . -benchmem . ./onnx ./wordpiece
 ```
 
 ## Rules we rely on
 
 - **Same seed, same network.** The number of CPU cores must not change any result, not even by rounding.
   `TestCoresDoNotChangeResults` checks this.
-- **Assembly gives the same results as Go.** Each loop in `kernels_*.s` has a version in ordinary Go, and `TestKernels`
-  compares them to the last bit. Run the tests with `-tags purego` as well.
+- **Assembly gives the same results as Go in package `gonet`.** Each loop in `kernels_*.s` has a version in ordinary Go,
+  and `TestKernels` compares them to the last bit. In package `onnx`, they may differ by rounding, because the assembly
+  multiplies and adds in one step. Run the tests with `-tags purego` as well.
+- **ONNX operators follow `onnxruntime`.** They pass the official test cases in `onnx/testdata`, whose README lists the
+  exceptions. Add the cases for a new operator there, and a comparison with a simple version that is easy to check.
 - **Old model files stay readable.** Never change the files in `testdata/`. A change that older versions of gonet would
   misread needs a new version of the file format, with its own sample file and test.
 - **No large files.** Models and datasets do not go in git. Examples download them to `bin`, which git ignores, and CI

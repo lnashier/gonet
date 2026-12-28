@@ -76,7 +76,7 @@ func TestConvolution(t *testing.T) {
 		step := fmt.Sprintf("y = Conv:group=%d;%s(x, filters, offsets)", groups, settings)
 
 		out, err := mustLoad(t, newFile("x:float", "filters:float", "offsets:float").step(step).build("y")).
-			Run(map[string]Tensor{"x": x, "filters": filters, "offsets": offsets})
+			Run(t.Context(), map[string]Tensor{"x": x, "filters": filters, "offsets": offsets})
 		if err != nil {
 			t.Fatalf("%s for %v: %v", step, x.shape, err)
 		}
@@ -118,7 +118,7 @@ func TestPools(t *testing.T) {
 		x := Floats(randomFloats(rng, 6*image[0]*image[1]), imageShape(2, 3, image, dimensions)...)
 		f := newFile("x:float").step("largest = MaxPool:" + settings + "(x)").step("average = AveragePool:" + settings + "(x)").
 			step("all = AveragePool:count_include_pad=1;" + settings + "(x)")
-		out, err := mustLoad(t, f.build("largest", "average", "all")).Run(map[string]Tensor{"x": x})
+		out, err := mustLoad(t, f.build("largest", "average", "all")).run(t.Context(), map[string]Tensor{"x": x})
 		if err != nil {
 			t.Fatalf("%s for %v: %v", settings, x.shape, err)
 		}
@@ -171,7 +171,7 @@ func TestImagesOnCores(t *testing.T) {
 	var want map[string]Tensor
 	for _, cores := range []int{1, 3, 8} {
 		withCores(cores, func() {
-			out, err := m.Run(in)
+			out, err := m.Run(t.Context(), in)
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -211,7 +211,7 @@ func TestImageErrors(t *testing.T) {
 		"BatchNormalization(x, flat, flat, flat, flat)":               gonet.ErrShape,
 	} {
 		m := mustLoad(t, newFile("x:float", "w:float", "flat:float", "solid:float", "ids:int", "huge:float").step("y = "+step).build("y"))
-		_, err := m.Run(map[string]Tensor{"x": x, "w": w, "flat": Floats(make([]float32, 6), 2, 3), "solid": Floats(make([]float32, 8), 1, 1, 2, 2, 2), "ids": Ints([]int64{1}), "huge": big})
+		_, err := m.Run(t.Context(), map[string]Tensor{"x": x, "w": w, "flat": Floats(make([]float32, 6), 2, 3), "solid": Floats(make([]float32, 8), 1, 1, 2, 2, 2), "ids": Ints([]int64{1}), "huge": big})
 		if !errors.Is(err, want) {
 			t.Errorf("%s: got %v, want %v", step, err, want)
 		}

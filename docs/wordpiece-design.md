@@ -38,7 +38,7 @@ batch, err := words.Encode(256, "How do I reset my password?", "Where is my parc
 if err != nil {
 	return err
 }
-outputs, err := model.Run(map[string]onnx.Tensor{
+outputs, err := model.Run(ctx, map[string]onnx.Tensor{
 	"input_ids":      onnx.Ints(batch.IDs, batch.Shape...),
 	"attention_mask": onnx.Ints(batch.Mask, batch.Shape...),
 	"token_type_ids": onnx.Ints(batch.Types, batch.Shape...),

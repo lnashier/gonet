@@ -1,6 +1,7 @@
 package main
 
 import (
+	"context"
 	"errors"
 	"flag"
 	"fmt"
@@ -38,12 +39,12 @@ func loadEncoder(folder string) (*encoder, error) {
 }
 
 // encode returns the vector of a text, with a length of 1.
-func (e *encoder) encode(text string) ([]float32, error) {
+func (e *encoder) encode(ctx context.Context, text string) ([]float32, error) {
 	batch, err := e.words.Encode(maxParts, text)
 	if err != nil {
 		return nil, err
 	}
-	outputs, err := e.model.Run(map[string]onnx.Tensor{
+	outputs, err := e.model.Run(ctx, map[string]onnx.Tensor{
 		"input_ids":      onnx.Ints(batch.IDs, batch.Shape...),
 		"attention_mask": onnx.Ints(batch.Mask, batch.Shape...),
 		"token_type_ids": onnx.Ints(batch.Types, batch.Shape...),
@@ -80,14 +81,14 @@ type match struct {
 }
 
 // search returns the texts from the closest to the question on.
-func (e *encoder) search(question string, texts []string) ([]match, error) {
-	q, err := e.encode(question)
+func (e *encoder) search(ctx context.Context, question string, texts []string) ([]match, error) {
+	q, err := e.encode(ctx, question)
 	if err != nil {
 		return nil, err
 	}
 	matches := make([]match, len(texts))
 	for i, text := range texts {
-		v, err := e.encode(text) // a service would do this once and keep the vectors
+		v, err := e.encode(ctx, text) // a service would do this once and keep the vectors
 		if err != nil {
 			return nil, err
 		}
@@ -105,7 +106,7 @@ func (e *encoder) search(question string, texts []string) ([]match, error) {
 	return matches, nil
 }
 
-func runSearch(args []string) error {
+func runSearch(ctx context.Context, args []string) error {
 	flags := flag.NewFlagSet("search", flag.ContinueOnError)
 	file := flags.String("texts", "texts.txt", "a file with one text on each line")
 	folder := flags.String("model", "bin/minilm", "the folder of the model")
@@ -132,7 +133,7 @@ func runSearch(args []string) error {
 		return fmt.Errorf("%w\nDownload the model first: go run . download minilm", err)
 	}
 	start := time.Now()
-	matches, err := e.search(question, texts)
+	matches, err := e.search(ctx, question, texts)
 	if err != nil {
 		return err
 	}

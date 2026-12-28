@@ -1,6 +1,7 @@
 package main
 
 import (
+	"context"
 	"encoding/binary"
 	"encoding/json"
 	"errors"
@@ -21,7 +22,7 @@ const maxDifference = 1e-4
 
 // runCompare runs a model with the images that compare.py saved, compares the
 // results, and measures the time.
-func runCompare(args []string) error {
+func runCompare(ctx context.Context, args []string) error {
 	if len(args) != 1 {
 		return errors.New("which model? For example: go run . compare bin/mobilenetv4")
 	}
@@ -46,7 +47,7 @@ func runCompare(args []string) error {
 			return err
 		}
 		input := map[string]onnx.Tensor{model.Inputs()[0].Name: onnx.Floats(pixels, shape...)}
-		outputs, err := model.Run(input)
+		outputs, err := model.Run(ctx, input)
 		if err != nil {
 			return err
 		}
@@ -63,7 +64,7 @@ func runCompare(args []string) error {
 		}
 
 		if i == 0 {
-			median, err := timeOf(func() error { _, err := model.Run(input); return err })
+			median, err := timeOf(func() error { _, err := model.Run(ctx, input); return err })
 			if err != nil {
 				return err
 			}

@@ -64,7 +64,7 @@ func TestResize(t *testing.T) {
 			in["scales"] = Floats([]float32{0})
 		}
 
-		out, err := mustLoad(t, newFile("x:float", "scales:float", "sizes:int").step("y = "+settings+inputs).build("y")).Run(in)
+		out, err := mustLoad(t, newFile("x:float", "scales:float", "sizes:int").step("y = "+settings+inputs).build("y")).Run(t.Context(), in)
 		if err != nil {
 			t.Fatalf("%s%s from %v to %v: %v", settings, inputs, from, to, err)
 		}
@@ -135,7 +135,7 @@ func TestNearest(t *testing.T) {
 			scales := []float32{factors[rng.IntN(5)], factors[rng.IntN(5)]}
 			x := Floats(randomFloats(rng, 2*from[0]*from[1]), 2, from[0], from[1])
 			step := fmt.Sprintf("y = Resize:axes=1,2;nearest_mode=%s;coordinate_transformation_mode=%s(x, , scales)", rule, way)
-			out, err := mustLoad(t, newFile("x:float", "scales:float").step(step).build("y")).Run(map[string]Tensor{"x": x, "scales": Floats(scales)})
+			out, err := mustLoad(t, newFile("x:float", "scales:float").step(step).build("y")).Run(t.Context(), map[string]Tensor{"x": x, "scales": Floats(scales)})
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -196,7 +196,7 @@ func TestOldResize(t *testing.T) {
 		{"linear", 2, []float32{1, 1.5, 2, 2.5, 3, 3.5, 4, 4.5, 5, 5}},
 	} {
 		data := newFile("x:float", "scales:float").step("y = Resize:mode="+c.mode+"(x, scales)").buildVersion(10, "y")
-		out, err := mustLoad(t, data).Run(map[string]Tensor{"x": x, "scales": Floats([]float32{1, c.scale})})
+		out, err := mustLoad(t, data).Run(t.Context(), map[string]Tensor{"x": x, "scales": Floats([]float32{1, c.scale})})
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -214,7 +214,7 @@ func TestResizeOnCores(t *testing.T) {
 	var want []float32
 	for _, cores := range []int{1, 3, 8} {
 		withCores(cores, func() {
-			out, err := m.Run(x)
+			out, err := m.Run(t.Context(), x)
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -253,7 +253,7 @@ func TestResizeErrors(t *testing.T) {
 	} {
 		m := mustLoad(t, newFile("x:float", "ids:int", "none:float", "scales:float", "three:float", "negative:float", "nan:float", "huge:float", "large:float", "sizes:int", "below:int").
 			step("y = "+step).build("y"))
-		if _, err := m.Run(inputs); !errors.Is(err, want) {
+		if _, err := m.run(t.Context(), inputs); !errors.Is(err, want) {
 			t.Errorf("%s: got %v, want %v", step, err, want)
 		}
 	}

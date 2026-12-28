@@ -21,7 +21,7 @@ func TestTile(t *testing.T) {
 			to[i] = shape[i] * int(repeats[i])
 		}
 		x := Tensor{shape: shape, floats: randomFloats(rng, product(shape))}
-		out, err := m.Run(map[string]Tensor{"x": x, "repeats": Ints(repeats)})
+		out, err := m.Run(t.Context(), map[string]Tensor{"x": x, "repeats": Ints(repeats)})
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -40,7 +40,7 @@ func TestTile(t *testing.T) {
 		}
 	}
 	out, err := mustLoad(t, newFile("x:int", "repeats:int").step("y = Tile(x, repeats)").build("y")).
-		Run(map[string]Tensor{"x": Ints([]int64{1, 2}), "repeats": Ints([]int64{2})})
+		Run(t.Context(), map[string]Tensor{"x": Ints([]int64{1, 2}), "repeats": Ints([]int64{2})})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -52,7 +52,7 @@ func TestTile(t *testing.T) {
 func TestPieces(t *testing.T) {
 	x := Floats([]float32{1, 2, 3, 4, 5, 6}, 3, 2)
 	f := newFile("x:float", "sizes:int").step("a, b = Split(x, sizes)").step("c, d = Split:axis=-1(x)").step("e = Tanh(b)")
-	out, err := mustLoad(t, f.build("a", "b", "c", "d", "e")).Run(map[string]Tensor{"x": x, "sizes": Ints([]int64{1, 2})})
+	out, err := mustLoad(t, f.build("a", "b", "c", "d", "e")).Run(t.Context(), map[string]Tensor{"x": x, "sizes": Ints([]int64{1, 2})})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -70,7 +70,7 @@ func TestPieces(t *testing.T) {
 	}
 
 	// Before version 13, the sizes were an attribute.
-	old, err := mustLoad(t, newFile("x:float").step("a, b = Split:split=2,1(x)").buildVersion(11, "b")).Run(map[string]Tensor{"x": x})
+	old, err := mustLoad(t, newFile("x:float").step("a, b = Split:split=2,1(x)").buildVersion(11, "b")).Run(t.Context(), map[string]Tensor{"x": x})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -101,7 +101,7 @@ func TestPieceErrors(t *testing.T) {
 		"y = CumSum(yes, zero)":     gonet.ErrModel,
 	} {
 		m := mustLoad(t, newFile("x:float", "one:int", "long:int", "short:int", "negative:int", "huge:int", "yes:bool", "zero:int").step(step).build("y"))
-		if _, err := m.Run(inputs); !errors.Is(err, want) {
+		if _, err := m.Run(t.Context(), inputs); !errors.Is(err, want) {
 			t.Errorf("%s: got %v, want %v", step, err, want)
 		}
 	}

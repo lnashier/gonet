@@ -77,6 +77,16 @@ func (t Tensor) check() error {
 	return nil
 }
 
+// checkNaN returns an error if the tensor contains NaN.
+func (t Tensor) checkNaN() error {
+	for i, v := range t.floats {
+		if v != v {
+			return fmt.Errorf("%w: value %d is NaN", gonet.ErrValue, i)
+		}
+	}
+	return nil
+}
+
 // len returns the number of values.
 func (t *Tensor) len() int { return len(t.floats) + len(t.ints) }
 

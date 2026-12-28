@@ -17,7 +17,7 @@ This file lists the changes that matter to users of gonet. Until v1.0, a new min
   `onnxruntime`, and one core needs up to 1.3 times the time.
 - Package `wordpiece` turns text into the numbers that BERT and similar models take, in all languages.
 - Examples that search texts by meaning and recognize photos.
-- `ErrUnsupported`, for ONNX models that gonet cannot represent.
+- `ErrUnsupported`, for models from other tools that contain something that gonet does not have.
 
 ### Changed
 

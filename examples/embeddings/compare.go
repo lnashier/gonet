@@ -1,6 +1,7 @@
 package main
 
 import (
+	"context"
 	"encoding/binary"
 	"encoding/json"
 	"errors"
@@ -22,7 +23,7 @@ const maxDifference = 1e-4
 
 // runCompare runs a model with the inputs that compare.py saved, compares the
 // results, and measures the time.
-func runCompare(args []string) error {
+func runCompare(ctx context.Context, args []string) error {
 	if len(args) != 1 {
 		return errors.New("which model? For example: go run . compare bin/minilm")
 	}
@@ -49,7 +50,7 @@ func runCompare(args []string) error {
 		for name, values := range c.Inputs {
 			inputs[name] = onnx.Ints(values, c.Shape...)
 		}
-		outputs, err := model.Run(inputs)
+		outputs, err := model.Run(ctx, inputs)
 		if err != nil {
 			return err
 		}
@@ -66,7 +67,7 @@ func runCompare(args []string) error {
 		}
 
 		if c.Shape[0] == 1 {
-			median, err := timeOf(func() error { _, err := model.Run(inputs); return err })
+			median, err := timeOf(func() error { _, err := model.Run(ctx, inputs); return err })
 			if err != nil {
 				return err
 			}

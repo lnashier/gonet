@@ -112,7 +112,7 @@ func BenchmarkImages(b *testing.B) {
 			m := mustLoad(b, n.build())
 			b.ReportAllocs()
 			for b.Loop() {
-				if _, err := m.Run(x); err != nil {
+				if _, err := m.Run(b.Context(), x); err != nil {
 					b.Fatal(err)
 				}
 			}

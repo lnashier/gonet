@@ -71,7 +71,7 @@ func TestOperators(t *testing.T) {
 				inputs[in.Name] = readTensor(t, files[fmt.Sprintf("input_%d.pb", i)])
 			}
 			before := cloneTensors(inputs)
-			outputs, err := m.Run(inputs)
+			outputs, err := m.run(t.Context(), inputs)
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -109,7 +109,7 @@ func TestSlice(t *testing.T) {
 	}
 	run := func(starts, ends, axes, steps []int64) map[string]Tensor {
 		t.Helper()
-		out, err := m.Run(map[string]Tensor{"x": Floats(x, 2, 3, 4), "starts": Ints(starts), "ends": Ints(ends), "axes": Ints(axes), "steps": Ints(steps)})
+		out, err := m.Run(t.Context(), map[string]Tensor{"x": Floats(x, 2, 3, 4), "starts": Ints(starts), "ends": Ints(ends), "axes": Ints(axes), "steps": Ints(steps)})
 		if err != nil {
 			t.Fatal(err)
 		}

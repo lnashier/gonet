@@ -2,6 +2,7 @@ package onnx
 
 import (
 	"bytes"
+	"context"
 	"errors"
 	"io"
 	"io/fs"
@@ -155,7 +156,7 @@ func TestRun(t *testing.T) {
 	for i := range 20 {
 		wg.Go(func() {
 			v := float32(i)
-			outputs, err := m.Run(map[string]Tensor{
+			outputs, err := m.Run(t.Context(), map[string]Tensor{
 				"x":   Floats([]float32{1, 2, 3, v}, 2, 2),
 				"ids": Ints([]int64{1, -1, 0}),
 				"w":   Floats([]float32{10, 1}),
@@ -193,7 +194,7 @@ func TestRunRejects(t *testing.T) {
 		"empty tensor":       {map[string]Tensor{"x": {}, "ids": ids}, gonet.ErrShape},
 		"index out of range": {map[string]Tensor{"x": x, "ids": Ints([]int64{1})}, gonet.ErrValue},
 	} {
-		if got, err := m.Run(tt.inputs); !errors.Is(err, tt.want) || got != nil {
+		if got, err := m.Run(t.Context(), tt.inputs); !errors.Is(err, tt.want) || got != nil {
 			t.Errorf("%s: got %v, %v, want %v", name, got, err, tt.want)
 		}
 	}
@@ -245,6 +246,47 @@ func TestLoadFile(t *testing.T) {
 	}
 	if _, err := LoadFile(name); !errors.Is(err, gonet.ErrModel) || !strings.Contains(err.Error(), name) {
 		t.Errorf("damaged file: %v, want ErrModel and the name", err)
+	}
+}
+
+func TestRunNaN(t *testing.T) {
+	m := mustLoad(t, newFile("x:float").constant("one", []byte{0, 0, 0x80, 0x3f}, 1).step("y = Add(x, one)").step("z = Sub(x, x)").build("y", "z"))
+	nan, inf := float32(math.NaN()), float32(math.Inf(1))
+	for text, x := range map[string]float32{`input "x"`: nan, `output "z"`: inf} { // infinity minus infinity is NaN
+		out, err := m.Run(t.Context(), map[string]Tensor{"x": Floats([]float32{1, x})})
+		if !errors.Is(err, gonet.ErrValue) || !strings.Contains(err.Error(), text) || out != nil {
+			t.Errorf("%v: got %v, %v, want ErrValue that mentions %s", x, out, err, text)
+		}
+	}
+	m = mustLoad(t, newFile("x:float").step("y = Relu(x)").build("y"))
+	if out, err := m.Run(t.Context(), map[string]Tensor{"x": Floats([]float32{inf, -inf})}); err != nil || out["y"].Floats()[0] != inf {
+		t.Errorf("infinity: got %v, %v", out, err)
+	}
+}
+
+// doneAfter is a context that is done after some calls of Err.
+type doneAfter struct {
+	context.Context
+	calls int
+}
+
+func (c *doneAfter) Err() error {
+	if c.calls--; c.calls < 0 {
+		return context.Canceled
+	}
+	return nil
+}
+
+func TestRunCancel(t *testing.T) {
+	m := mustLoad(t, newFile("x:float").step("a = Relu(x)").step("b = Tanh(a)").step("y = Erf(b)").build("y"))
+	x := map[string]Tensor{"x": Floats([]float32{1, 2})}
+	for calls := range 3 {
+		if out, err := m.Run(&doneAfter{t.Context(), calls}, x); err != context.Canceled || out != nil {
+			t.Errorf("after %d steps: got %v, %v, want Canceled", calls, out, err)
+		}
+	}
+	if _, err := m.Run(&doneAfter{t.Context(), 3}, x); err != nil {
+		t.Errorf("done after the last step: got %v", err)
 	}
 }
 
@@ -301,7 +343,7 @@ func FuzzRun(f *testing.F) {
 			}
 			inputs[in.Name] = input
 		}
-		outputs, err := m.Run(inputs)
+		outputs, err := m.Run(t.Context(), inputs)
 		if err != nil {
 			return
 		}

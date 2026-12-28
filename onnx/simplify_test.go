@@ -85,11 +85,11 @@ func TestSimplify(t *testing.T) {
 			}
 
 			x := map[string]Tensor{"x": Floats(randomFloats(rng, 50*size), 50, size)}
-			got, err := mustLoad(t, f.build("y")).Run(x)
+			got, err := mustLoad(t, f.build("y")).Run(t.Context(), x)
 			if err != nil {
 				t.Fatal(err)
 			}
-			want, err := mustLoad(t, steps).Run(x)
+			want, err := mustLoad(t, steps).Run(t.Context(), x)
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -110,7 +110,7 @@ func TestFold(t *testing.T) {
 		t.Errorf("%d steps, want one with prepared weights", len(m.steps))
 	}
 	x := Floats(randomFloats(rng, 40*20), 40, 20)
-	got, err := m.Run(map[string]Tensor{"x": x})
+	got, err := m.Run(t.Context(), map[string]Tensor{"x": x})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -122,12 +122,12 @@ func TestFold(t *testing.T) {
 	// Constants can be outputs, and wrong steps fail when the model runs.
 	m = mustLoad(t, f.build("t"))
 	for range 2 {
-		out, err := m.Run(map[string]Tensor{"x": x})
+		out, err := m.Run(t.Context(), map[string]Tensor{"x": x})
 		if err != nil || !sameBits(out["t"].Floats(), turned.floats) {
 			t.Errorf("constant output is wrong, error %v", err)
 		}
 	}
-	if _, err := mustLoad(t, newFile().constant("w", bytesOf(w), 1, 600).step("y = Reshape(w, w)").build("y")).Run(nil); err == nil {
+	if _, err := mustLoad(t, newFile().constant("w", bytesOf(w), 1, 600).step("y = Reshape(w, w)").build("y")).Run(t.Context(), nil); err == nil {
 		t.Error("no error for a wrong step with constants")
 	}
 }
@@ -162,7 +162,7 @@ func TestReuse(t *testing.T) {
 		last := names[len(names)-2:]
 		x := map[string]Tensor{"x": Floats(randomFloats(rng, size*size), size, size), "z": Floats(randomFloats(rng, size*size), size, size)}
 		before := cloneTensors(x)
-		want, err := mustLoad(t, f.build(names[3:]...)).Run(x)
+		want, err := mustLoad(t, f.build(names[3:]...)).run(t.Context(), x)
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -172,7 +172,7 @@ func TestReuse(t *testing.T) {
 		for i := range results {
 			wait.Go(func() {
 				var err error
-				if results[i], err = m.Run(x); err != nil {
+				if results[i], err = m.run(t.Context(), x); err != nil {
 					t.Error(err)
 				}
 			})

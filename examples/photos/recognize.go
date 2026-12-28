@@ -1,6 +1,7 @@
 package main
 
 import (
+	"context"
 	"encoding/json"
 	"errors"
 	"flag"
@@ -46,8 +47,8 @@ type guess struct {
 }
 
 // recognize returns all things that the model knows, the most likely first.
-func (r *recognizer) recognize(p photo) ([]guess, error) {
-	outputs, err := r.model.Run(map[string]onnx.Tensor{
+func (r *recognizer) recognize(ctx context.Context, p photo) ([]guess, error) {
+	outputs, err := r.model.Run(ctx, map[string]onnx.Tensor{
 		r.model.Inputs()[0].Name: onnx.Floats(p.forModel(), 1, 3, 224, 224),
 	})
 	if err != nil {
@@ -77,7 +78,7 @@ func (r *recognizer) recognize(p photo) ([]guess, error) {
 	return guesses, nil
 }
 
-func runRecognize(args []string) error {
+func runRecognize(ctx context.Context, args []string) error {
 	flags := flag.NewFlagSet("recognize", flag.ContinueOnError)
 	folder := flags.String("model", "bin/mobilenetv4", "the folder of the model")
 	count := flags.Int("n", 3, "how many guesses to show")
@@ -97,7 +98,7 @@ func runRecognize(args []string) error {
 			return fmt.Errorf("%s: %w", name, err)
 		}
 		start := time.Now()
-		guesses, err := r.recognize(p)
+		guesses, err := r.recognize(ctx, p)
 		if err != nil {
 			return fmt.Errorf("%s: %w", name, err)
 		}

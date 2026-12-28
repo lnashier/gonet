@@ -32,7 +32,7 @@ model, err := onnx.LoadFile("model.onnx")
 if err != nil {
 	return err
 }
-outputs, err := model.Run(map[string]onnx.Tensor{
+outputs, err := model.Run(ctx, map[string]onnx.Tensor{
 	"input_ids":      onnx.Ints(ids, 1, len(ids)), // one text
 	"attention_mask": onnx.Ints(mask, 1, len(ids)),
 	"token_type_ids": onnx.Ints(types, 1, len(ids)),
@@ -50,7 +50,7 @@ func Load(r io.Reader) (*Model, error)
 func LoadFile(name string) (*Model, error)
 
 // Run computes the outputs. Any number of goroutines may use one Model.
-func (m *Model) Run(inputs map[string]Tensor) (map[string]Tensor, error)
+func (m *Model) Run(ctx context.Context, inputs map[string]Tensor) (map[string]Tensor, error)
 
 // Inputs and Outputs describe what the model takes and returns.
 func (m *Model) Inputs() []Value

@@ -8,6 +8,7 @@
 package onnx
 
 import (
+	"context"
 	"errors"
 	"fmt"
 	"io"
@@ -61,6 +62,10 @@ func Load(r io.Reader) (*Model, error) {
 	if err != nil {
 		return nil, fmt.Errorf("onnx: load: %w", err)
 	}
+	return load(data)
+}
+
+func load(data []byte) (*Model, error) {
 	m, err := newModel(data)
 	if err != nil {
 		if !errors.Is(err, gonet.ErrUnsupported) {
@@ -71,14 +76,14 @@ func Load(r io.Reader) (*Model, error) {
 	return m, nil
 }
 
-// LoadFile reads an ONNX model from a file. See Load.
+// LoadFile reads an ONNX model from a file. See Load. For large models, it needs
+// less memory than Load, because it knows the size of the file.
 func LoadFile(name string) (*Model, error) {
-	f, err := os.Open(name)
+	data, err := os.ReadFile(name)
 	if err != nil {
 		return nil, fmt.Errorf("onnx: load: %w", err)
 	}
-	defer f.Close()
-	m, err := Load(f)
+	m, err := load(data)
 	if err != nil {
 		return nil, fmt.Errorf("%s: %w", name, err)
 	}
@@ -134,7 +139,15 @@ func newModel(data []byte) (*Model, error) {
 		m.inputs = append(m.inputs, newValue(in))
 		m.inputAt = append(m.inputAt, define(in.Name))
 	}
-	var nodes []*onnxfile.Node // one for each step
+	p := preparing{Model: m, done: map[weights]int{}, groups: map[int]int{}, users: map[string]int{}}
+	for _, n := range file.Nodes {
+		for _, name := range n.Inputs {
+			p.users[name]++
+		}
+	}
+	for _, out := range file.Outputs {
+		p.users[out.Name]++
+	}
 	for _, n := range file.Nodes {
 		run, err := operators[n.Operator](n, file.Opset)
 		if err != nil {
@@ -166,7 +179,8 @@ func newModel(data []byte) (*Model, error) {
 			}
 			continue
 		}
-		m.steps, nodes = append(m.steps, s), append(nodes, n)
+		p.prepare(n, &s)
+		m.steps = append(m.steps, s)
 	}
 	for _, out := range file.Outputs {
 		i, err := find(out.Name)
@@ -176,58 +190,69 @@ func newModel(data []byte) (*Model, error) {
 		m.outputs = append(m.outputs, newValue(out))
 		m.outputAt = append(m.outputAt, i)
 	}
-	m.prepareWeights(nodes)
+	m.dropUnused()
 	m.findLastUses()
 	return m, nil
 }
 
-// prepareWeights replaces the weights of matrix multiplications and
-// convolutions by prepared ones, and forgets those that nothing else needs.
-func (m *Model) prepareWeights(nodes []*onnxfile.Node) {
-	type weights struct {
-		value     int
-		transpose bool
-		groups    int // for the filters of a convolution, or 0
-	}
-	prepared := map[weights]int{}
-	groupsOf := map[int]int{} // for which groups filters are prepared; the first ones win
-	for i, n := range nodes {
-		s := &m.steps[i]
-		if n.Operator != "MatMul" && n.Operator != "Gemm" && n.Operator != "Conv" || len(s.inputs) < 2 {
-			continue
-		}
-		w := weights{value: s.inputs[1], transpose: n.Operator == "Gemm" && n.Int("transB", 0) != 0}
-		if n.Operator == "Conv" {
-			w.groups = n.Int("group", 1)
-			if other, ok := groupsOf[w.value]; ok && other != w.groups {
-				continue
-			}
-			groupsOf[w.value] = w.groups
-		}
-		t := m.constants[w.value]
-		if t == nil {
-			continue
-		}
-		at, ok := prepared[w]
-		if !ok {
-			if w.transpose && len(t.shape) == 2 {
-				t = permute(t, []int{1, 0})
-			}
-			if w.groups > 0 {
-				t = prepareFilters(t, w.groups)
-			} else {
-				t = prepare(t)
-			}
-			if t == nil {
-				continue
-			}
-			at = m.values
-			m.values++
-			m.constants[at], prepared[w] = t, at
-		}
-		s.inputs[1] = at
-	}
+// weights says which constant to prepare, and how.
+type weights struct {
+	value     int
+	transpose bool
+	groups    int // for the filters of a convolution, or 0
+}
 
+// preparing replaces the weights of matrix multiplications and convolutions by
+// prepared ones, while a model is loaded.
+type preparing struct {
+	*Model
+	done   map[weights]int // the numbers of the prepared ones
+	groups map[int]int     // for which groups filters are prepared; the first ones win
+	users  map[string]int  // how often a value is needed
+}
+
+func (p *preparing) prepare(n *onnxfile.Node, s *step) {
+	if n.Operator != "MatMul" && n.Operator != "Gemm" && n.Operator != "Conv" || len(s.inputs) < 2 {
+		return
+	}
+	w := weights{value: s.inputs[1], transpose: n.Operator == "Gemm" && n.Int("transB", 0) != 0}
+	if n.Operator == "Conv" {
+		w.groups = n.Int("group", 1)
+		if other, ok := p.groups[w.value]; ok && other != w.groups {
+			return
+		}
+		p.groups[w.value] = w.groups
+	}
+	t := p.constants[w.value]
+	if t == nil {
+		return
+	}
+	at, ok := p.done[w]
+	if !ok {
+		if w.transpose && len(t.shape) == 2 {
+			t = permute(t, []int{1, 0})
+		}
+		if w.groups > 0 {
+			t = prepareFilters(t, w.groups)
+		} else {
+			t = prepare(t)
+		}
+		if t == nil {
+			return
+		}
+		at = p.values
+		p.values++
+		p.constants[at], p.done[w] = t, at
+	}
+	s.inputs[1] = at
+	if p.users[n.Inputs[1]] == 1 {
+		// Free the memory now, before reading the next ones.
+		delete(p.constants, w.value)
+	}
+}
+
+// dropUnused forgets the constants that no step needs any more.
+func (m *Model) dropUnused() {
 	used := map[int]bool{}
 	for _, s := range m.steps {
 		for _, i := range s.inputs {
@@ -306,7 +331,32 @@ func cloneValues(values []Value) []Value {
 // Run computes the model's outputs. It needs all inputs, by name, and returns
 // all outputs. It returns gonet.ErrShape if the inputs do not fit the model, and
 // gonet.ErrValue if a value in them does not, such as an unknown word number.
-func (m *Model) Run(inputs map[string]Tensor) (map[string]Tensor, error) {
+//
+// It also returns gonet.ErrValue if an input or a result contains NaN. Infinity
+// is allowed, because some models use it to ignore values.
+//
+// When ctx is done, Run stops after the current step of the model and returns
+// ctx.Err(). Large models have hundreds of steps.
+func (m *Model) Run(ctx context.Context, inputs map[string]Tensor) (map[string]Tensor, error) {
+	for _, in := range m.inputs {
+		if err := inputs[in.Name].checkNaN(); err != nil {
+			return nil, fmt.Errorf("onnx: input %q: %w", in.Name, err)
+		}
+	}
+	outputs, err := m.run(ctx, inputs)
+	if err != nil {
+		return nil, err
+	}
+	for _, out := range m.outputs {
+		if err := outputs[out.Name].checkNaN(); err != nil {
+			return nil, fmt.Errorf("onnx: output %q: %w", out.Name, err)
+		}
+	}
+	return outputs, nil
+}
+
+// run is Run without the checks for NaN.
+func (m *Model) run(ctx context.Context, inputs map[string]Tensor) (map[string]Tensor, error) {
 	values := make([]*Tensor, m.values)
 	for i, t := range m.constants {
 		values[i] = t
@@ -332,6 +382,9 @@ func (m *Model) Run(inputs map[string]Tensor) (map[string]Tensor, error) {
 
 	var args []*Tensor
 	for _, s := range m.steps {
+		if err := ctx.Err(); err != nil {
+			return nil, err
+		}
 		args = args[:0]
 		for _, i := range s.inputs {
 			if i < 0 {

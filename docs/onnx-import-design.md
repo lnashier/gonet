@@ -1,16 +1,18 @@
 # Importing ONNX models
 
-Status: steps 1 and 2 are built; the others are plans
+Status: steps 1, 2 and 4 are built. Step 3 is a plan.
 
 ## Summary
 
-gonet can export its networks to ONNX, but it cannot import models from other tools. We propose to build this in steps:
+gonet could export its networks to ONNX, but not import models from other tools. We proposed to build this in steps:
 
 1. **Done:** import plain feedforward networks, such as those from PyTorch and scikit-learn, as a normal gonet network.
 2. **Done:** add the missing activations, batch normalization and linear models.
 3. **Then:** tree models and preprocessing steps.
-4. **Any ONNX model,** including image and language models, in a separate module, `gonet/onnx`. A prototype shows that Go is
-   fast enough for this; see [the measurements](#is-go-fast-enough).
+4. **Done, for language and image models:** any ONNX model, in the package `gonet/onnx`. It became a part of the same
+   module, not a separate one. See the designs for [language models](onnx-runtime-design.md) and
+   [image models](image-models-design.md). A prototype showed that Go is fast enough; see
+   [the measurements](#is-go-fast-enough).
 
 Everything stays pure Go: no cgo and no libraries written in other languages. Assembly files that the Go toolchain builds
 are allowed, as in Go's own standard library.
@@ -115,6 +117,9 @@ within 0.000001 of `onnxruntime`; most of the difference comes from 32-bit numbe
   missing numbers by a median, where `Encoder` uses the average.
 
 ## Step 4: any ONNX model
+
+This was our plan. What we built is in the designs for [language models](onnx-runtime-design.md) and
+[image models](image-models-design.md).
 
 This is the largest step, because it needs:
 
