@@ -2,7 +2,6 @@
 
 [![Go Reference](https://pkg.go.dev/badge/github.com/lnashier/gonet.svg)](https://pkg.go.dev/github.com/lnashier/gonet)
 [![CI](https://github.com/lnashier/gonet/actions/workflows/ci.yml/badge.svg)](https://github.com/lnashier/gonet/actions/workflows/ci.yml)
-[![Go Report Card](https://goreportcard.com/badge/github.com/lnashier/gonet)](https://goreportcard.com/report/github.com/lnashier/gonet)
 
 gonet trains small neural networks and runs them inside your Go service.
 
