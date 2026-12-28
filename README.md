@@ -10,7 +10,8 @@ We built it for tabular data: rows of numbers and categories, such as transactio
 your service is written in Go and your model fits in a few megabytes, you don't need a Python server next to it. You
 train, save, load and predict with one library that uses only the Go standard library.
 
-It also [runs small language models](#run-language-models) that others have trained, for example to search texts by meaning.
+It also runs models that others have trained: [language models](#run-language-models), for example to search texts by
+meaning, and [image models](#run-image-models), for example to recognize photos.
 
 ```go
 nn, err := gonet.LoadFile("fraud.json")
@@ -22,7 +23,7 @@ output, err := nn.PredictRecord(gonet.Record{"amount": 80, "country": "DE"})
 
 **Contents:** [Where gonet shines](#where-gonet-shines) · [Install](#install) · [Quick start](#quick-start) ·
 [Prepare your data](#prepare-your-data) · [Train](#train) · [Measure](#measure) · [Save and load](#save-and-load) ·
-[Run language models](#run-language-models) ·
+[Run language models](#run-language-models) · [Run image models](#run-image-models) ·
 [Run in production](#run-in-production) · [Know the limits](#know-the-limits) · [Examples](#examples)
 
 ## Where gonet shines
@@ -48,7 +49,7 @@ logistic regression. The differences were too small to rank them; see
 | To train on images, audio or text                    | PyTorch or a pretrained model                  |
 | GPUs, or networks with many millions of weights      | PyTorch or JAX                                 |
 | The best score on tabular data, whatever the tooling | Try gradient boosting, such as XGBoost, as well |
-| To run image or tree models, or chatbots             | An ONNX runtime, or a tool made for them       |
+| To run tree models or chatbots                       | An ONNX runtime, or a tool made for them       |
 
 ## Install
 
@@ -354,6 +355,29 @@ take about twice as long; see [the comparison](examples/embeddings/README.md#res
 
 To train a simple network from an ONNX file further, [import it](#exchange-models-with-other-tools) instead.
 
+## Run image models
+
+`gonet/onnx` also runs models that recognize, compare or find things in images:
+
+```go
+model, err := onnx.LoadFile("model.onnx")
+if err != nil {
+	return err
+}
+outputs, err := model.Run(map[string]onnx.Tensor{
+	"pixel_values": onnx.Floats(pixels, 1, 3, 224, 224), // one image, 3 colors, height, width
+})
+```
+
+We tested MobileNetV4, EfficientNet-Lite4, ResNet-50, YOLOS, DINOv2 and ViT. Their results match `onnxruntime`. On one core
+of an Apple M1 Max, they take between 14% less and 16% more time; MobileNetV4 needs 9 ms for a photo. On eight cores, they
+take 1.1 to 2.8 times as long; see [the comparison](examples/photos/README.md#results).
+
+- **Photos to numbers:** models take the colors as numbers, prepared as in training. The
+  [photo example](examples/photos/README.md) reads files and does this for MobileNetV4. You can copy it.
+- **Not supported:** 3D images, and resizing inside a model with the mode `nearest`, which many YOLO models use. `LoadFile`
+  or `Run` returns `ErrUnsupported` for these.
+
 ## Run in production
 
 - **Concurrency:** any number of goroutines can predict with one network at the same time. Nothing else may use a
@@ -385,6 +409,8 @@ The [fraud example](examples/fraud/README.md#score-a-transaction) has a small HT
 - [Fraud scoring](examples/fraud/README.md): trains on 170,000 real transactions, compares the results with
   scikit-learn, and serves the model over HTTP.
 - [Text search](examples/embeddings/README.md): finds texts by meaning with a language model, and compares four models with
+  `onnxruntime`.
+- [Photo recognition](examples/photos/README.md): says what is in a photo with an image model, and compares six models with
   `onnxruntime`.
 - [OR, XOR, sine and handwritten digits](examples/feedforward/README.md): small examples for each kind of task.
 

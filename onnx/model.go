@@ -1,10 +1,10 @@
-// Package onnx runs ONNX models in pure Go, such as language models that were
-// trained with PyTorch. It can only predict. To train a simple network from an
-// ONNX file further, use [gonet.ImportONNX].
+// Package onnx runs ONNX models in pure Go, such as language and image models
+// that were trained with PyTorch. It can only predict. To train a simple network
+// from an ONNX file further, use [gonet.ImportONNX].
 //
 // Load a model with [LoadFile] and use it with [Model.Run]. The package supports
-// the operators that BERT and similar models need. Errors are those of package
-// gonet; check them with errors.Is.
+// the operators that BERT, ResNet and similar models need. Errors are those of
+// package gonet; check them with errors.Is.
 package onnx
 
 import (

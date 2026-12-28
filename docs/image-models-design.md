@@ -1,6 +1,6 @@
 # Running image models in pure Go
 
-Status: approved, being built.
+Status: built. One goal was just missed; see the end of the build order.
 
 ## Goal
 
@@ -28,7 +28,7 @@ The `onnx` package has 30 operators. We read which ones ten popular models use:
   run.
 - **Seven more operators,** all but one simple, bring it to nine: `MaxPool`, `AveragePool`, `GlobalAveragePool`,
   `Flatten`, `Clip`, `BatchNormalization` and `Resize`.
-- **DETR** needs four more for a single model, so we leave it out at first.
+- **DETR** needs four more, and another mode of `Resize`, so we leave it out at first.
 
 ## The work: convolutions
 
@@ -98,9 +98,17 @@ We suggest starting with this in an example, and moving it into the SDK once we 
    | ResNet-50   | 7,182          | 118         | 617             | 29           |
    | MobileNetV2 | 254            | 15          | 72              | 7            |
 
-4. Comparison with `onnxruntime`, an example that recognizes photos, documentation.
+4. **Done:** comparison with `onnxruntime`, an example that recognizes photos, and documentation. The numbers are in
+   [the example](../examples/photos/README.md#results).
 
-This is about as much work as steps 2 to 5 for language models.
+**The goals, compared with the results:**
+
+- **All six test models work** without changes, and give the results of `onnxruntime` except for rounding: the largest
+  difference is 0.002% of the largest value.
+- **One core:** 0.86 to 1.16 times the time of `onnxruntime`, better than our goal of 1.3.
+- **Eight cores:** 1.1 to 1.9 times for five models, within our goal of 2.5. MobileNetV4, the smallest one, takes 2.8 times as
+  long, 5 ms instead of 2.
+- **x86-64** is tested, but we have not compared the speed with `onnxruntime` there.
 
 ## Decisions
 

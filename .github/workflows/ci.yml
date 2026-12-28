@@ -56,3 +56,9 @@ jobs:
       - name: Test text search example
         working-directory: examples/embeddings
         run: go test -race ./...
+      - name: Vet photo example
+        working-directory: examples/photos
+        run: go vet ./...
+      - name: Test photo example
+        working-directory: examples/photos
+        run: go test -race ./...

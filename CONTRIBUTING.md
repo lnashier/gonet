@@ -33,7 +33,7 @@ We keep gonet small. A change fits well if it:
    ```
 
    The examples are separate modules, so run `go vet ./...` and `go test ./...` in `examples/fraud`,
-   `examples/embeddings` and `examples/feedforward` too.
+   `examples/embeddings`, `examples/photos` and `examples/feedforward` too.
 
 To measure speed:
 

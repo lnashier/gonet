@@ -1,0 +1,84 @@
+# Photo recognition example
+
+This example says what is in a photo. A small image model, trained with PyTorch, runs in Go with gonet's `onnx` package.
+It knows 1,000 things, such as kinds of animals, vehicles, food and landscapes.
+
+We also use the example to compare the package with `onnxruntime`, the most widely used program for such models.
+
+Run all commands from this folder:
+
+```shell
+cd examples/photos
+```
+
+## Recognize a photo
+
+Download the model MobileNetV4 first. It takes 15 MB in `bin/`, which is not tracked by git:
+
+```shell
+go run . download
+go run . recognize photo.jpg
+```
+
+For a photo of misty mountains, it answers:
+
+```
+photo.jpg, in 7ms:
+ 45.7%  alp
+ 37.0%  valley, vale
+  5.4%  volcano
+```
+
+JPEG, PNG and GIF files work, and you can name several at once. `-n 5` shows five guesses.
+
+**For your own service,** copy `photo.go` and `recognize.go`, and note:
+
+- **Every model needs its own preparation:** the size, how much of the edges to cut off, and the averages and spreads of the
+  colors. The file `preprocessor_config.json` next to a model says what it needs. `forModel` has the values for MobileNetV4.
+- **Making a photo smaller** changes the results a little, depending on how it is done. `resize` gives exactly the same bytes as
+  Pillow, the library that most models were trained with.
+- **JPEG files** are read a little differently by Go and Pillow. The guesses were the same in our tests, but the
+  percentages moved by up to 4 points.
+- **Photos from phones** can be stored on their side, with a note on how to turn them. Go does not read this note, so turn
+  them first.
+- **The model always answers,** even if a photo shows nothing that it knows. Low percentages are a sign of that.
+
+## Results
+
+Times are for one image of 224 x 224 points, in milliseconds, on an Apple M1 Max. We measured with `onnxruntime` 1.32.0 on
+December 27, 2026:
+
+| Model                              | Use              | Size   | gonet, 1 core | onnxruntime, 1 core | gonet, 8 cores | onnxruntime, 8 cores |
+|------------------------------------|------------------|--------|---------------|---------------------|----------------|----------------------|
+| `mobilenetv4`: MobileNetV4 small   | recognize        | 15 MB  | 9             | 8                   | 5              | 2                    |
+| `efficientnet`: EfficientNet-Lite4 | recognize        | 52 MB  | 54            | 62                  | 20             | 18                   |
+| `resnet50`: ResNet-50              | recognize        | 102 MB | 115           | 99                  | 28             | 26                   |
+| `yolos`: YOLOS tiny                | find objects     | 26 MB  | 64            | 61                  | 29             | 19                   |
+| `dinov2`: DINOv2 small             | compare images   | 88 MB  | 167           | 150                 | 49             | 26                   |
+| `vit`: ViT base                    | recognize        | 347 MB | 423           | 398                 | 90             | 61                   |
+
+- **On one core, gonet is about as fast:** between 14% faster and 16% slower.
+- **On eight cores, it depends on the model.** EfficientNet-Lite4 and ResNet-50 take 7 to 8% longer, and the others 1.5 to 2.8
+  times as long. The work of a small model like MobileNetV4 comes in many short pieces, and Go needs time to wake up the other
+  cores for each.
+- **The results are the same,** except for rounding: the largest difference is 0.002% of the largest value.
+
+## Compare them yourself
+
+This needs Python 3.12 or newer, and about 150 MB for the packages:
+
+```shell
+go run . download mobilenetv4
+python3 -m venv bin/venv
+bin/venv/bin/pip install -r requirements.txt
+bin/venv/bin/python compare.py bin/mobilenetv4 1
+GOMAXPROCS=1 go run . compare bin/mobilenetv4
+```
+
+The number after the model is how many cores to use. `go run . compare` fails if the results differ by more than 0.01% of
+the largest value. The other models are `efficientnet`, `resnet50`, `yolos`, `dinov2` and `vit`. Close other programs first,
+because they change the times.
+
+## Licenses of the models
+
+The original models have the Apache 2.0 license, by the pages of their authors on Hugging Face. They are not part of gonet.
