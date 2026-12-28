@@ -375,8 +375,8 @@ take 1.1 to 2.8 times as long; see [the comparison](examples/photos/README.md#re
 
 - **Photos to numbers:** models take the colors as numbers, prepared as in training. The
   [photo example](examples/photos/README.md) reads files and does this for MobileNetV4. You can copy it.
-- **Not supported:** 3D images, and resizing inside a model with the mode `nearest`, which many YOLO models use. `LoadFile`
-  or `Run` returns `ErrUnsupported` for these.
+- **Not supported:** 3D images, and models that need other operators. For YOLOv8, only `Split` is missing, and for
+  DETR four. `LoadFile` names them.
 
 ## Run in production
 

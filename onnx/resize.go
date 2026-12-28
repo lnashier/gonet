@@ -10,9 +10,10 @@ import (
 	"github.com/lnashier/gonet/internal/onnxfile"
 )
 
-// resizing has the settings of Resize. It computes each new value from the 2 or
-// 4 closest old ones in every dimension.
+// resizing has the settings of Resize. It computes each new value from the 1, 2
+// or 4 closest old ones in every dimension.
 type resizing struct {
+	closest   string // which old value to take, or empty to compute one from several
 	cubic     bool
 	a         float64 // the shape of the cubic curve
 	positions string  // how old and new positions belong together
@@ -28,10 +29,17 @@ func resize(n *onnxfile.Node, opset int) (operator, error) {
 		return missing
 	}
 	r := resizing{a: n.Float("cubic_coeff_a", -0.75), positions: text("coordinate_transformation_mode", "half_pixel"), inside: n.Int("exclude_outside", 0) != 0}
+	closest := text("nearest_mode", "round_prefer_floor")
 	if opset < 11 {
-		r.positions = "asymmetric" // the only way at that time
+		// The only way at that time.
+		r.positions, closest = "asymmetric", "old"
 	}
 	switch mode := text("mode", "nearest"); mode {
+	case "nearest":
+		if !slices.Contains([]string{"round_prefer_floor", "round_prefer_ceil", "floor", "ceil", "old"}, closest) {
+			return nil, fmt.Errorf("nearest_mode %q", closest)
+		}
+		r.closest = closest
 	case "linear":
 	case "cubic":
 		r.cubic = true
@@ -161,6 +169,10 @@ func (r resizing) resizeAxis(x *Tensor, axis, size int, factor float64) *Tensor 
 		return out
 	}
 	from, inner := x.shape[axis], product(shape[axis+1:])
+	if r.closest != "" {
+		r.pickAxis(out, x, size, from, inner, factor)
+		return out
+	}
 	count := 2
 	if r.cubic {
 		count = 4
@@ -187,8 +199,71 @@ func (r resizing) resizeAxis(x *Tensor, axis, size int, factor float64) *Tensor 
 	return out
 }
 
-// weigh writes the old points that new point i depends on, and their weights.
-func (r resizing) weigh(points []int, weights []float32, i, from, to int, factor float64) {
+// pickAxis is resizeAxis for one old value for each new one.
+func (r resizing) pickAxis(out, x *Tensor, size, from, inner int, factor float64) {
+	points := make([]int, size)
+	for i := range points {
+		points[i] = r.pick(i, from, size, factor)
+	}
+	n := len(out.floats) / (size * inner)
+	cpu.Parallel(cpu.Cores(n, len(out.floats), minSimple), n, func(first, last int) {
+		for block := first; block < last; block++ {
+			dst, src := out.floats[block*size*inner:][:size*inner], x.floats[block*from*inner:][:from*inner]
+			if inner == 1 {
+				for i, at := range points {
+					dst[i] = src[at]
+				}
+				continue
+			}
+			for i, at := range points {
+				copy(dst[i*inner:][:inner], src[at*inner:])
+			}
+		}
+	})
+}
+
+// pick returns the old point for new point i. It calculates with 32 bits, as
+// onnxruntime does: a position between two points can fall to either side, and
+// the result should be the same.
+func (r resizing) pick(i, from, to int, factor float64) int {
+	scale := float32(factor)
+	position := float32(float32(i)+0.5)/scale - 0.5
+	switch r.positions {
+	case "asymmetric":
+		position = float32(i) / scale
+	case "align_corners":
+		position = 0
+		if to > 1 {
+			position = float32(float32(i)*float32(from-1)) / float32(to-1)
+		}
+	case "pytorch_half_pixel":
+		if to == 1 {
+			position = 0
+		}
+	case "half_pixel_symmetric":
+		position = float32(r.position(i, from, to, factor))
+	}
+
+	at := float64(position)
+	switch r.closest {
+	case "floor":
+		at = math.Floor(at)
+	case "ceil":
+		at = math.Ceil(at)
+	case "round_prefer_ceil":
+		at = math.Floor(at + 0.5)
+	case "round_prefer_floor":
+		at = math.Ceil(at - 0.5)
+	default: // before version 11
+		if scale < 1 {
+			at = math.Ceil(at)
+		}
+	}
+	return int(min(max(at, 0), float64(from-1)))
+}
+
+// position returns where new point i is between the old points.
+func (r resizing) position(i, from, to int, factor float64) float64 {
 	position := (float64(i)+0.5)/factor - 0.5
 	switch r.positions {
 	case "asymmetric":
@@ -209,7 +284,12 @@ func (r resizing) weigh(points []int, weights []float32, i, from, to int, factor
 		// The size was rounded down, so move the result to the middle.
 		position += float64(from) / 2 * (1 - float64(to)/(factor*float64(from)))
 	}
+	return position
+}
 
+// weigh writes the old points that new point i depends on, and their weights.
+func (r resizing) weigh(points []int, weights []float32, i, from, to int, factor float64) {
+	position := r.position(i, from, to, factor)
 	below := math.Floor(position)
 	t := position - below
 	exact := [4]float64{1 - t, t}

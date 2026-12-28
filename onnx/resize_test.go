@@ -116,10 +116,101 @@ func TestResize(t *testing.T) {
 	}
 }
 
+// TestNearest finds the closest old point by looking at all of them. The factors
+// have exact positions, so that rounding cannot change which one is closer.
+func TestNearest(t *testing.T) {
+	rng := rand.New(rand.NewPCG(1, 23))
+	rules := map[string]func(old, position float64) (distance float64){
+		"floor": func(old, position float64) float64 { return outside(position - old) },
+		"ceil":  func(old, position float64) float64 { return outside(old - position) },
+		// At the same distance, a small addition prefers one side.
+		"round_prefer_floor": func(old, position float64) float64 { return math.Abs(old-position) + 1e-6*old },
+		"round_prefer_ceil":  func(old, position float64) float64 { return math.Abs(old-position) - 1e-6*old },
+	}
+	factors := []float32{0.25, 0.5, 1, 2, 4}
+	for range 300 {
+		for rule, distance := range rules {
+			way := []string{"half_pixel", "pytorch_half_pixel", "asymmetric"}[rng.IntN(3)]
+			from := [2]int{4 * (1 + rng.IntN(3)), 4 * (1 + rng.IntN(3))}
+			scales := []float32{factors[rng.IntN(5)], factors[rng.IntN(5)]}
+			x := Floats(randomFloats(rng, 2*from[0]*from[1]), 2, from[0], from[1])
+			step := fmt.Sprintf("y = Resize:axes=1,2;nearest_mode=%s;coordinate_transformation_mode=%s(x, , scales)", rule, way)
+			out, err := mustLoad(t, newFile("x:float", "scales:float").step(step).build("y")).Run(map[string]Tensor{"x": x, "scales": Floats(scales)})
+			if err != nil {
+				t.Fatal(err)
+			}
+			var to [2]int
+			var picks [2][]int
+			for i := range 2 {
+				to[i] = int(scales[i] * float32(from[i]))
+				for k := range to[i] {
+					position := (float64(k)+0.5)/float64(scales[i]) - 0.5
+					if way == "asymmetric" {
+						position = float64(k) / float64(scales[i])
+					} else if way == "pytorch_half_pixel" && to[i] == 1 {
+						position = 0
+					}
+					best := -1
+					for old := -1; old <= from[i]; old++ { // the edges are repeated
+						if best < 0 && old <= 0 || distance(float64(old), position) < distance(float64(best), position) {
+							best = old
+						}
+					}
+					picks[i] = append(picks[i], min(max(best, 0), from[i]-1))
+				}
+			}
+			var want []float32
+			for image := range 2 {
+				for _, row := range picks[0] {
+					for _, column := range picks[1] {
+						want = append(want, x.floats[(image*from[0]+row)*from[1]+column])
+					}
+				}
+			}
+			if err := same(out["y"], Floats(want, 2, to[0], to[1]), 0); err != nil {
+				t.Fatalf("%s from %v by %v: %v", step, from, scales, err)
+			}
+		}
+	}
+}
+
+// outside returns a distance, or infinity if it is negative.
+func outside(distance float64) float64 {
+	if distance < 0 {
+		return math.Inf(1)
+	}
+	return distance
+}
+
+// TestOldResize checks version 10 of ONNX, where the scales are the second input
+// and there are no settings for the positions.
+func TestOldResize(t *testing.T) {
+	x := Floats([]float32{1, 2, 3, 4, 5}, 1, 5)
+	for _, c := range []struct {
+		mode  string
+		scale float32
+		want  []float32
+	}{
+		{"nearest", 2, []float32{1, 1, 2, 2, 3, 3, 4, 4, 5, 5}},
+		{"nearest", 0.4, []float32{1, 4}}, // position 2.5 becomes 3 for a smaller result
+		{"linear", 2, []float32{1, 1.5, 2, 2.5, 3, 3.5, 4, 4.5, 5, 5}},
+	} {
+		data := newFile("x:float", "scales:float").step("y = Resize:mode="+c.mode+"(x, scales)").buildVersion(10, "y")
+		out, err := mustLoad(t, data).Run(map[string]Tensor{"x": x, "scales": Floats([]float32{1, c.scale})})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := same(out["y"], Floats(c.want, 1, len(c.want)), 1e-6); err != nil {
+			t.Errorf("%s by %v: %v", c.mode, c.scale, err)
+		}
+	}
+}
+
 func TestResizeOnCores(t *testing.T) {
 	rng := rand.New(rand.NewPCG(1, 16))
 	x := map[string]Tensor{"x": Floats(randomFloats(rng, 3*150*170), 1, 3, 150, 170), "sizes": Ints([]int64{1, 3, 224, 100})}
-	m := mustLoad(t, newFile("x:float", "sizes:int").step("y = Resize:mode=cubic(x, , , sizes)").build("y"))
+	m := mustLoad(t, newFile("x:float", "sizes:int").step("a = Resize:mode=cubic(x, , , sizes)").step("y = Resize:mode=nearest(a, , , sizes)").
+		step("b = Resize:mode=nearest(x, , , sizes)").step("sum = Add(y, b)").build("sum"))
 	var want []float32
 	for _, cores := range []int{1, 3, 8} {
 		withCores(cores, func() {
@@ -128,8 +219,8 @@ func TestResizeOnCores(t *testing.T) {
 				t.Fatal(err)
 			}
 			if want == nil {
-				want = out["y"].Floats()
-			} else if !sameBits(out["y"].Floats(), want) {
+				want = out["sum"].Floats()
+			} else if !sameBits(out["sum"].Floats(), want) {
 				t.Errorf("different result on %d cores", cores)
 			}
 		})
@@ -166,8 +257,11 @@ func TestResizeErrors(t *testing.T) {
 			t.Errorf("%s: got %v, want %v", step, err, want)
 		}
 	}
+	if _, err := Load(strings.NewReader(string(newFile("x:float").step("y = Resize:nearest_mode=other(x)").build("y")))); !errors.Is(err, gonet.ErrModel) {
+		t.Errorf("wrong nearest_mode: got %v, want ErrModel", err)
+	}
 	for step, text := range map[string]string{
-		"Resize(x)":                         "nearest", // what a missing mode means
+		"Resize:mode=other(x)":              "other",
 		"Resize:mode=linear;antialias=1(x)": "antialias",
 		"Resize:mode=linear;coordinate_transformation_mode=tf_crop_and_resize(x)": "tf_crop_and_resize",
 		"Resize:mode=cubic;keep_aspect_ratio_policy=not_larger(x)":                "not_larger",

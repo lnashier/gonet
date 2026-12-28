@@ -114,13 +114,16 @@ func (f *file) step(line string) *file {
 	return f
 }
 
-func (f *file) build(outputs ...string) []byte {
+func (f *file) build(outputs ...string) []byte { return f.buildVersion(17, outputs...) }
+
+// buildVersion is build for a version of the ONNX operators.
+func (f *file) buildVersion(version uint64, outputs ...string) []byte {
 	graph := append(onnxfile.Message(nil), f.graph...)
 	for _, out := range outputs {
 		graph.Bytes(12, value(out))
 	}
 	var opset, model onnxfile.Message
-	opset.Integer(2, 17)
+	opset.Integer(2, version)
 	model.Bytes(8, opset)
 	model.Bytes(7, graph)
 	return model
@@ -256,7 +259,7 @@ func FuzzRun(f *testing.F) {
 	f.Add(newFile("x:float:02", "ids:int:0").step("a = MatMul(x, x)").step("b = Gather(a, ids)").step("s = Shape(b)").
 		step("c = Expand(b, s)").step("d = Slice(c, ids, s)").step("y = Reshape(d, ids)").build("y"), int64(-1), 3)
 	f.Add(newFile("x:float:0000", "s:float:4", "n:int:4").step("a = Resize:mode=linear(x, , s)").
-		step("y = Resize:mode=cubic;coordinate_transformation_mode=align_corners;exclude_outside=1(a, , , n)").build("y"), int64(2), 3)
+		step("y = Resize:mode=cubic;coordinate_transformation_mode=align_corners;exclude_outside=1(a, , , n)").step("z = Resize:nearest_mode=ceil(y, , s)").build("z"), int64(2), 3)
 	f.Add(newFile("x:float:0000").constant("w", make([]byte, 4*18*3), 1, 18, 1, 1, 3).constant("one", make([]byte, 4*18), 1, 18).
 		step("a = Conv:group=2;pads=1,1,1,1(x, w)").step("b = BatchNormalization(a, one, one, one, one)").step("y = Relu(b)").build("y"), int64(1), 2)
 	maxValues = 1 << 12

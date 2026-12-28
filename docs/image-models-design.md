@@ -28,7 +28,7 @@ The `onnx` package has 30 operators. We read which ones ten popular models use:
   run.
 - **Seven more operators,** all but one simple, bring it to nine: `MaxPool`, `AveragePool`, `GlobalAveragePool`,
   `Flatten`, `Clip`, `BatchNormalization` and `Resize`.
-- **DETR** needs four more, and another mode of `Resize`, so we leave it out at first.
+- **DETR** needs four more for a single model, so we leave it out at first.
 
 ## The work: convolutions
 
@@ -89,6 +89,8 @@ We suggest starting with this in an example, and moving it into the SDK once we 
 2. **Done:** `Resize` for DINOv2 and YOLOS, linear and cubic. It passes 14 official test cases, and matches a slow
    reference for 400 random settings. In one detail, `align_corners` with a size that is rounded down, we follow
    `onnxruntime` instead of the official cases.
+   We added the mode `nearest` later. It passes 11 more official cases. DETR and most YOLO models use it, but need other
+   operators as well: YOLOv8 only `Split`.
 3. **Done:** fast convolutions: prepared weights, several cores, depthwise loops in assembly, merged steps. These are the
    times for networks with random weights on an Apple M1 Max, in milliseconds. `BenchmarkImages` measures them. The
    comparison with `onnxruntime` on real models follows in step 4.
