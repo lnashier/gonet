@@ -11,6 +11,7 @@ This file lists the changes that matter to users of gonet. Until v1.0, a new min
 - Activations `LeakyReLU`, `ELU`, `GELU` and `SiLU`. Models that use them are saved as version 4 of the file format, which
   v0.1.0 cannot read.
 - `Network.WithOutput` adds the last activation that many PyTorch models leave out.
+- Package `onnx` runs language models of BERT size from ONNX files. The results match `onnxruntime`, but it is not fast yet.
 - `ErrUnsupported`, for ONNX models that gonet cannot represent.
 
 ### Changed

@@ -24,7 +24,7 @@ jobs:
           cache-dependency-path: "**/go.sum"
       - name: Check that no large files are committed
         run: |
-          large=$(git ls-files -z | xargs -0 du -k | awk '$1 > 256')
+          large=$(git ls-tree -r -l HEAD | awk '$4 > 256 * 1024')
           if [ -n "$large" ]; then echo "Larger than 256 KB:"; echo "$large"; exit 1; fi
       - name: Check formatting
         run: test -z "$(gofmt -l . | tee /dev/stderr)"

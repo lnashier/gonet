@@ -5,6 +5,8 @@ import (
 	"fmt"
 	"io"
 	"math"
+
+	"github.com/lnashier/gonet/internal/onnxfile"
 )
 
 // ExportONNX writes the network to w in the ONNX format, which other tools and
@@ -37,7 +39,7 @@ const (
 	onnxInt       = 2  // AttributeProto.INT
 )
 
-func (nn *Network) onnx() (protobuf, error) {
+func (nn *Network) onnx() (onnxfile.Message, error) {
 	g := onnxGraph{last: "input"}
 	outputs := len(nn.output().biases)
 
@@ -90,37 +92,37 @@ func (nn *Network) onnx() (protobuf, error) {
 		return nil, g.err
 	}
 
-	var graph protobuf
+	var graph onnxfile.Message
 	for i, node := range g.nodes {
 		output := fmt.Sprintf("step%d", i)
 		if i == len(g.nodes)-1 {
 			output = "output"
 		}
-		node.text(2, output)
-		graph.bytes(1, node)
+		node.Text(2, output)
+		graph.Bytes(1, node)
 	}
-	graph.text(2, "gonet")
+	graph.Text(2, "gonet")
 	for _, t := range g.tensors {
-		graph.bytes(5, t)
+		graph.Bytes(5, t)
 	}
-	graph.bytes(11, onnxValue("input", nn.inputs))
-	graph.bytes(12, onnxValue("output", outputs))
+	graph.Bytes(11, onnxValue("input", nn.inputs))
+	graph.Bytes(12, onnxValue("output", outputs))
 
-	var opset, model protobuf
-	opset.text(1, "") // the standard operators
-	opset.integer(2, onnxOpset)
-	model.integer(1, onnxIRVersion)
-	model.text(2, "gonet")
-	model.bytes(7, graph)
-	model.bytes(8, opset)
+	var opset, model onnxfile.Message
+	opset.Text(1, "") // the standard operators
+	opset.Integer(2, onnxOpset)
+	model.Integer(1, onnxIRVersion)
+	model.Text(2, "gonet")
+	model.Bytes(7, graph)
+	model.Bytes(8, opset)
 	return model, nil
 }
 
 // onnxGraph collects the steps of a model. Each step takes the result of the
 // one before as its first input.
 type onnxGraph struct {
-	nodes   []protobuf
-	tensors []protobuf
+	nodes   []onnxfile.Message
+	tensors []onnxfile.Message
 	last    string // the result of the last step
 	err     error
 }
@@ -129,20 +131,20 @@ type onnxGraph struct {
 // attribute unless its name is empty. An input can also be the result of an
 // earlier step.
 func (g *onnxGraph) node(operator string, inputs []string, attribute string, value uint64) {
-	var n protobuf
-	n.text(1, g.last)
+	var n onnxfile.Message
+	n.Text(1, g.last)
 	for _, input := range inputs {
-		n.text(1, input)
+		n.Text(1, input)
 	}
 	g.last = fmt.Sprintf("step%d", len(g.nodes))
-	n.text(3, g.last+"_"+operator)
-	n.text(4, operator)
+	n.Text(3, g.last+"_"+operator)
+	n.Text(4, operator)
 	if attribute != "" {
-		var a protobuf
-		a.text(1, attribute)
-		a.integer(3, value)
-		a.integer(20, onnxInt)
-		n.bytes(5, a)
+		var a onnxfile.Message
+		a.Text(1, attribute)
+		a.Integer(3, value)
+		a.Integer(20, onnxInt)
+		n.Bytes(5, a)
 	}
 	g.nodes = append(g.nodes, n)
 }
@@ -155,12 +157,12 @@ func (g *onnxGraph) add(operator, name string, values []float64) {
 }
 
 func (g *onnxGraph) tensor(name string, values []float64, shape ...int) {
-	var t protobuf
+	var t onnxfile.Message
 	for _, size := range shape {
-		t.integer(1, uint64(size))
+		t.Integer(1, uint64(size))
 	}
-	t.integer(2, onnxFloat)
-	t.text(8, name)
+	t.Integer(2, onnxFloat)
+	t.Text(8, name)
 	raw := make([]byte, 0, 4*len(values))
 	for i, v := range values {
 		f := float32(v)
@@ -171,38 +173,22 @@ func (g *onnxGraph) tensor(name string, values []float64, shape ...int) {
 		}
 		raw = binary.LittleEndian.AppendUint32(raw, math.Float32bits(f))
 	}
-	t.bytes(9, raw)
+	t.Bytes(9, raw)
 	g.tensors = append(g.tensors, t)
 }
 
 // onnxValue describes an input or output of the model: any number of samples,
 // each with size values.
-func onnxValue(name string, size int) protobuf {
-	var samples, values, shape, tensor, kind, value protobuf
-	samples.text(2, "samples")
-	values.integer(1, uint64(size))
-	shape.bytes(1, samples)
-	shape.bytes(1, values)
-	tensor.integer(1, onnxFloat)
-	tensor.bytes(2, shape)
-	kind.bytes(1, tensor)
-	value.text(1, name)
-	value.bytes(2, kind)
+func onnxValue(name string, size int) onnxfile.Message {
+	var samples, values, shape, tensor, kind, value onnxfile.Message
+	samples.Text(2, "samples")
+	values.Integer(1, uint64(size))
+	shape.Bytes(1, samples)
+	shape.Bytes(1, values)
+	tensor.Integer(1, onnxFloat)
+	tensor.Bytes(2, shape)
+	kind.Bytes(1, tensor)
+	value.Text(1, name)
+	value.Bytes(2, kind)
 	return value
 }
-
-// protobuf is a message in the Protocol Buffers format that ONNX files use.
-type protobuf []byte
-
-func (p *protobuf) integer(field int, v uint64) {
-	*p = binary.AppendUvarint(*p, uint64(field)<<3)
-	*p = binary.AppendUvarint(*p, v)
-}
-
-func (p *protobuf) bytes(field int, v []byte) {
-	*p = binary.AppendUvarint(*p, uint64(field)<<3|2)
-	*p = binary.AppendUvarint(*p, uint64(len(v)))
-	*p = append(*p, v...)
-}
-
-func (p *protobuf) text(field int, v string) { p.bytes(field, []byte(v)) }

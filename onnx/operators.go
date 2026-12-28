@@ -1,0 +1,543 @@
+package onnx
+
+import (
+	"errors"
+	"fmt"
+	"math"
+	"slices"
+
+	"github.com/lnashier/gonet"
+	"github.com/lnashier/gonet/internal/onnxfile"
+)
+
+// operators has a function for each ONNX operator that this package supports. It
+// checks the node's attributes and returns the operator to run. The meaning of
+// some operators depends on the opset, their version.
+var operators map[string]func(n *onnxfile.Node, opset int) (operator, error)
+
+func init() {
+	operators = map[string]func(*onnxfile.Node, int) (operator, error){
+		"Add":                arithmetic(func(a, b float32) float32 { return a + b }, func(a, b int64) (int64, error) { return a + b, nil }),
+		"Sub":                arithmetic(func(a, b float32) float32 { return a - b }, func(a, b int64) (int64, error) { return a - b, nil }),
+		"Mul":                arithmetic(func(a, b float32) float32 { return a * b }, func(a, b int64) (int64, error) { return a * b, nil }),
+		"Div":                arithmetic(func(a, b float32) float32 { return a / b }, divideInts),
+		"Pow":                simple(2, 2, power),
+		"Equal":              simple(2, 2, equal),
+		"Where":              simple(3, 3, where),
+		"Sqrt":               each(math.Sqrt),
+		"Erf":                each(math.Erf),
+		"Tanh":               each(math.Tanh),
+		"Sigmoid":            each(func(x float64) float64 { return 1 / (1 + math.Exp(-x)) }),
+		"Relu":               each(func(x float64) float64 { return max(x, 0) }),
+		"Gelu":               gelu,
+		"Softmax":            softmax,
+		"ReduceMean":         reduceMean,
+		"LayerNormalization": layerNormalization,
+		"MatMul":             simple(2, 2, func(in []*Tensor) (*Tensor, error) { return matMul(in[0], in[1]) }),
+		"Gemm":               gemm,
+
+		"Cast":            cast,
+		"Concat":          concat,
+		"ConstantOfShape": constantOfShape,
+		"Expand":          simple(2, 2, expand),
+		"Gather":          gather,
+		"Identity":        simple(1, 1, func(in []*Tensor) (*Tensor, error) { return in[0], nil }),
+		"Reshape":         reshape,
+		"Shape":           shape,
+		"Slice":           slice,
+		"Squeeze":         squeeze,
+		"Transpose":       transpose,
+		"Unsqueeze":       unsqueeze,
+	}
+}
+
+type factory = func(*onnxfile.Node, int) (operator, error)
+
+// checked returns an operator with one output that takes from least to most
+// inputs, of which the first least must not be left out.
+func checked(least, most int, f func([]*Tensor) (*Tensor, error)) operator {
+	return func(in []*Tensor) ([]*Tensor, error) {
+		if len(in) < least || len(in) > most {
+			return nil, fmt.Errorf("%w: %d inputs", gonet.ErrModel, len(in))
+		}
+		for i := range least {
+			if in[i] == nil {
+				return nil, fmt.Errorf("%w: input %d is missing", gonet.ErrModel, i)
+			}
+		}
+		out, err := f(in)
+		if err != nil {
+			return nil, err
+		}
+		return []*Tensor{out}, nil
+	}
+}
+
+// simple returns the factory of an operator without attributes.
+func simple(least, most int, f func([]*Tensor) (*Tensor, error)) factory {
+	return func(*onnxfile.Node, int) (operator, error) { return checked(least, most, f), nil }
+}
+
+// optional returns input i, or nil if it is left out.
+func optional(in []*Tensor, i int) *Tensor {
+	if i < len(in) {
+		return in[i]
+	}
+	return nil
+}
+
+// want returns an error if t is not of the given kind.
+func want(t *Tensor, k kind) error {
+	if t.kind != k {
+		return fmt.Errorf("%w: got a tensor of type %s, want %s", gonet.ErrModel, t.kind, k)
+	}
+	return nil
+}
+
+// list returns the values of a tensor with one dimension, such as a shape.
+func list(t *Tensor) ([]int64, error) {
+	if err := want(t, intKind); err != nil {
+		return nil, err
+	}
+	if len(t.shape) > 1 {
+		return nil, fmt.Errorf("%w: list of shape %v", gonet.ErrShape, t.shape)
+	}
+	return t.ints, nil
+}
+
+// each returns the factory of an operator that computes every value by itself.
+func each(f func(float64) float64) factory {
+	return simple(1, 1, func(in []*Tensor) (*Tensor, error) {
+		x := in[0]
+		if err := want(x, floatKind); err != nil {
+			return nil, err
+		}
+		out := &Tensor{shape: x.shape, floats: make([]float32, len(x.floats))}
+		for i, v := range x.floats {
+			out.floats[i] = float32(f(float64(v)))
+		}
+		return out, nil
+	})
+}
+
+func gelu(n *onnxfile.Node, opset int) (operator, error) {
+	f := func(x float64) float64 { return x * math.Erfc(-x/math.Sqrt2) / 2 }
+	if a := n.Attributes["approximate"]; a != nil && a.Text == "tanh" {
+		f = func(x float64) float64 {
+			return x * (1 + math.Tanh(math.Sqrt(2/math.Pi)*(x+0.044715*x*x*x))) / 2
+		}
+	}
+	return each(f)(n, opset)
+}
+
+// arithmetic returns the factory of an operator on two tensors of the same
+// kind.
+func arithmetic(floats func(a, b float32) float32, ints func(a, b int64) (int64, error)) factory {
+	return simple(2, 2, func(in []*Tensor) (*Tensor, error) {
+		a, b := in[0], in[1]
+		if a.kind != b.kind || a.kind == boolKind {
+			return nil, fmt.Errorf("%w: tensors of type %s and %s", gonet.ErrModel, a.kind, b.kind)
+		}
+		p, err := pair(a.shape, b.shape)
+		if err != nil {
+			return nil, err
+		}
+		out, err := newTensor(a.kind, p.shape)
+		if err != nil {
+			return nil, err
+		}
+		if a.kind == floatKind {
+			combine(p, out.floats, a.floats, b.floats, floats)
+			return out, nil
+		}
+		var failed error
+		combine(p, out.ints, a.ints, b.ints, func(x, y int64) int64 {
+			z, err := ints(x, y)
+			if err != nil {
+				failed = err
+			}
+			return z
+		})
+		return out, failed
+	})
+}
+
+func divideInts(a, b int64) (int64, error) {
+	if b == 0 {
+		return 0, fmt.Errorf("%w: division by 0", gonet.ErrValue)
+	}
+	return a / b, nil
+}
+
+func power(in []*Tensor) (*Tensor, error) {
+	base, exponent := in[0], in[1]
+	if base.kind != floatKind {
+		// The result has the type of the base.
+		out, err := power([]*Tensor{toFloats(base), exponent})
+		if err != nil {
+			return nil, err
+		}
+		return toInts(out), nil
+	}
+	if exponent.kind != floatKind {
+		exponent = toFloats(exponent)
+	}
+	p, err := pair(base.shape, exponent.shape)
+	if err != nil {
+		return nil, err
+	}
+	out, err := newTensor(floatKind, p.shape)
+	if err != nil {
+		return nil, err
+	}
+	combine(p, out.floats, base.floats, exponent.floats, func(x, y float32) float32 {
+		if y == 2 { // for normalization
+			return x * x
+		}
+		return float32(math.Pow(float64(x), float64(y)))
+	})
+	return out, nil
+}
+
+func equal(in []*Tensor) (*Tensor, error) {
+	a, b := in[0], in[1]
+	if a.kind != b.kind {
+		return nil, fmt.Errorf("%w: tensors of type %s and %s", gonet.ErrModel, a.kind, b.kind)
+	}
+	p, err := pair(a.shape, b.shape)
+	if err != nil {
+		return nil, err
+	}
+	out, err := newTensor(boolKind, p.shape)
+	if err != nil {
+		return nil, err
+	}
+	if a.kind == floatKind {
+		combine(p, out.ints, a.floats, b.floats, func(x, y float32) int64 { return number(x == y) })
+	} else {
+		combine(p, out.ints, a.ints, b.ints, func(x, y int64) int64 { return number(x == y) })
+	}
+	return out, nil
+}
+
+func number(yes bool) int64 {
+	if yes {
+		return 1
+	}
+	return 0
+}
+
+// where picks values from the second input where the first one is true, and from
+// the third where it is not.
+func where(in []*Tensor) (*Tensor, error) {
+	condition, a, b := in[0], in[1], in[2]
+	if err := want(condition, boolKind); err != nil {
+		return nil, err
+	}
+	if a.kind != b.kind {
+		return nil, fmt.Errorf("%w: tensors of type %s and %s", gonet.ErrModel, a.kind, b.kind)
+	}
+	p, err := pair(a.shape, b.shape)
+	if err != nil {
+		return nil, err
+	}
+	if p, err = pair(condition.shape, p.shape); err != nil {
+		return nil, err
+	}
+	// All three get the same shape first, which is simple; the tensors are small.
+	var parts [3]*Tensor
+	for i, t := range []*Tensor{condition, a, b} {
+		if parts[i], err = expandTo(t, p.shape); err != nil {
+			return nil, err
+		}
+	}
+	out, err := newTensor(a.kind, p.shape)
+	if err != nil {
+		return nil, err
+	}
+	for i, c := range parts[0].ints {
+		from := parts[2]
+		if c != 0 {
+			from = parts[1]
+		}
+		if a.kind == floatKind {
+			out.floats[i] = from.floats[i]
+		} else {
+			out.ints[i] = from.ints[i]
+		}
+	}
+	return out, nil
+}
+
+func softmax(n *onnxfile.Node, opset int) (operator, error) {
+	missing := -1
+	if opset < 13 {
+		missing = 1
+	}
+	axis := n.Int("axis", missing)
+	return checked(1, 1, func(in []*Tensor) (*Tensor, error) {
+		x := in[0]
+		if err := want(x, floatKind); err != nil {
+			return nil, err
+		}
+		a, err := axisOf(int64(axis), len(x.shape))
+		if err != nil {
+			return nil, err
+		}
+		// Before version 13, everything from the axis on was one list.
+		size, stride := x.shape[a], product(x.shape[a+1:])
+		if opset < 13 {
+			size, stride = size*stride, 1
+		}
+		out := &Tensor{shape: x.shape, floats: make([]float32, len(x.floats))}
+		if len(x.floats) == 0 {
+			return out, nil
+		}
+		for block := 0; block < len(x.floats); block += size * stride {
+			for first := block; first < block+stride; first++ {
+				largest := float32(math.Inf(-1))
+				for i := range size {
+					largest = max(largest, x.floats[first+i*stride])
+				}
+				sum := 0.0
+				for i := range size {
+					v := math.Exp(float64(x.floats[first+i*stride] - largest))
+					out.floats[first+i*stride] = float32(v)
+					sum += v
+				}
+				for i := range size {
+					out.floats[first+i*stride] = float32(float64(out.floats[first+i*stride]) / sum)
+				}
+			}
+		}
+		return out, nil
+	}), nil
+}
+
+func reduceMean(n *onnxfile.Node, opset int) (operator, error) {
+	keep := n.Int("keepdims", 1) != 0
+	nothing := n.Int("noop_with_empty_axes", 0) != 0
+	var axes []int64
+	if a := n.Attributes["axes"]; a != nil {
+		for _, v := range a.Ints {
+			axes = append(axes, int64(v))
+		}
+	}
+	return checked(1, 2, func(in []*Tensor) (*Tensor, error) {
+		x, axes := in[0], axes
+		if err := want(x, floatKind); err != nil {
+			return nil, err
+		}
+		if t := optional(in, 1); t != nil {
+			var err error
+			if axes, err = list(t); err != nil {
+				return nil, err
+			}
+		}
+		if len(axes) == 0 && nothing {
+			return x, nil
+		}
+		reduced := make([]bool, len(x.shape))
+		for i := range reduced {
+			reduced[i] = len(axes) == 0
+		}
+		for _, v := range axes {
+			a, err := axisOf(v, len(x.shape))
+			if err != nil {
+				return nil, err
+			}
+			reduced[a] = true
+		}
+
+		var kept, shape []int // with a size of 1 for reduced dimensions, or without them
+		count := 1
+		for i, d := range x.shape {
+			switch {
+			case !reduced[i]:
+				kept, shape = append(kept, d), append(shape, d)
+			case keep:
+				kept, shape = append(kept, 1), append(shape, 1)
+				count *= d
+			default:
+				kept = append(kept, 1)
+				count *= d
+			}
+		}
+		out, err := newTensor(floatKind, shape)
+		if err != nil {
+			return nil, err
+		}
+		sums := make([]float64, len(out.floats))
+		p, err := pair(x.shape, kept)
+		if err != nil {
+			return nil, err
+		}
+		p.each(func(_, i, j int) { sums[j] += float64(x.floats[i]) })
+		for i, sum := range sums {
+			out.floats[i] = float32(sum / float64(count))
+		}
+		return out, nil
+	}), nil
+}
+
+func layerNormalization(n *onnxfile.Node, opset int) (operator, error) {
+	axis, epsilon := n.Int("axis", -1), n.Float("epsilon", 1e-5)
+	return func(in []*Tensor) ([]*Tensor, error) {
+		if len(in) < 2 || len(in) > 3 || in[0] == nil || in[1] == nil {
+			return nil, fmt.Errorf("%w: inputs", gonet.ErrModel)
+		}
+		x, scale, offset := in[0], in[1], optional(in, 2)
+		for _, t := range in {
+			if t != nil && t.kind != floatKind {
+				return nil, want(t, floatKind)
+			}
+		}
+		a, err := axisOf(int64(axis), len(x.shape))
+		if err != nil {
+			return nil, err
+		}
+		size := product(x.shape[a:])
+		// The other outputs are the average and the factor for each block.
+		shape := slices.Clone(x.shape)
+		for i := a; i < len(shape); i++ {
+			shape[i] = 1
+		}
+		means, err := newTensor(floatKind, shape)
+		if err != nil {
+			return nil, err
+		}
+		factors, err := newTensor(floatKind, shape)
+		if err != nil {
+			return nil, err
+		}
+		out := &Tensor{shape: x.shape, floats: make([]float32, len(x.floats))}
+		for start := 0; start < len(x.floats); start += size {
+			from, to := x.floats[start:start+size], out.floats[start:start+size]
+			mean, variance := 0.0, 0.0
+			for _, v := range from {
+				mean += float64(v)
+			}
+			mean /= float64(size)
+			for _, v := range from {
+				variance += (float64(v) - mean) * (float64(v) - mean)
+			}
+			factor := 1 / math.Sqrt(variance/float64(size)+epsilon)
+			for i, v := range from {
+				to[i] = float32((float64(v) - mean) * factor)
+			}
+			means.floats[start/size], factors.floats[start/size] = float32(mean), float32(factor)
+		}
+		if out, err = into(out, scale, func(a, b float32) float32 { return a * b }); err != nil {
+			return nil, err
+		}
+		if offset != nil {
+			if out, err = into(out, offset, func(a, b float32) float32 { return a + b }); err != nil {
+				return nil, err
+			}
+		}
+		return []*Tensor{out, means, factors}, nil
+	}, nil
+}
+
+// into combines b with t, in place. The shape of b must fit into that of t.
+func into(t, b *Tensor, f func(a, b float32) float32) (*Tensor, error) {
+	p, err := pair(t.shape, b.shape)
+	if err != nil {
+		return nil, err
+	}
+	if len(p.shape) != len(t.shape) || product(p.shape) != len(t.floats) {
+		return nil, fmt.Errorf("%w: shape %v does not fit into %v", gonet.ErrShape, b.shape, t.shape)
+	}
+	combine(p, t.floats, t.floats, b.floats, f)
+	return t, nil
+}
+
+func cast(n *onnxfile.Node, opset int) (operator, error) {
+	to, err := kindOf(onnxfile.Kind(n.Int("to", 0)))
+	if err != nil {
+		return nil, err
+	}
+	return checked(1, 1, func(in []*Tensor) (*Tensor, error) {
+		x := in[0]
+		switch {
+		case x.kind == to:
+			return x, nil
+		case to == floatKind:
+			return toFloats(x), nil
+		}
+		out := &Tensor{shape: x.shape, kind: to, ints: x.ints}
+		if x.kind == floatKind {
+			if to == intKind {
+				return toInts(x), nil
+			}
+			out.ints = make([]int64, len(x.floats))
+			for i, v := range x.floats {
+				out.ints[i] = number(v != 0)
+			}
+		} else if to == boolKind {
+			out.ints = make([]int64, len(x.ints))
+			for i, v := range x.ints {
+				out.ints[i] = number(v != 0)
+			}
+		}
+		return out, nil
+	}), nil
+}
+
+func toFloats(x *Tensor) *Tensor {
+	out := &Tensor{shape: x.shape, floats: make([]float32, len(x.ints))}
+	for i, v := range x.ints {
+		out.floats[i] = float32(v)
+	}
+	return out
+}
+
+func toInts(x *Tensor) *Tensor {
+	out := &Tensor{shape: x.shape, kind: intKind, ints: make([]int64, len(x.floats))}
+	for i, v := range x.floats {
+		out.ints[i] = int64(v)
+	}
+	return out
+}
+
+func gemm(n *onnxfile.Node, opset int) (operator, error) {
+	alpha, beta := float32(n.Float("alpha", 1)), float32(n.Float("beta", 1))
+	transposeA, transposeB := n.Int("transA", 0) != 0, n.Int("transB", 0) != 0
+	return checked(2, 3, func(in []*Tensor) (*Tensor, error) {
+		a, b, c := in[0], in[1], optional(in, 2)
+		// In newer versions, the first can have any number of dimensions.
+		if len(a.shape) < 2 && transposeA || len(b.shape) != 2 {
+			return nil, fmt.Errorf("%w: matrices of shape %v and %v", gonet.ErrShape, a.shape, b.shape)
+		}
+		if transposeA {
+			order := make([]int, len(a.shape))
+			for i := range order {
+				order[i] = i
+			}
+			last := len(order) - 1
+			order[last], order[last-1] = last-1, last
+			a = permute(a, order)
+		}
+		if transposeB {
+			b = permute(b, []int{1, 0})
+		}
+		out, err := matMul(a, b)
+		if err != nil {
+			return nil, err
+		}
+		if alpha != 1 {
+			for i := range out.floats {
+				out.floats[i] *= alpha
+			}
+		}
+		if c == nil {
+			return out, nil
+		}
+		if err := want(c, floatKind); err != nil {
+			return nil, err
+		}
+		return into(out, c, func(x, y float32) float32 { return x + beta*y })
+	}), nil
+}
+
+var errAttribute = errors.New("an attribute is missing")

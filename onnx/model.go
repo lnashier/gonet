@@ -1,0 +1,304 @@
+// Package onnx runs ONNX models in pure Go, such as language models that were
+// trained with PyTorch. It can only predict. To train a simple network from an
+// ONNX file further, use [gonet.ImportONNX].
+//
+// Load a model with [LoadFile] and use it with [Model.Run]. The package supports
+// the operators that BERT and similar models need. Errors are those of package
+// gonet; check them with errors.Is.
+package onnx
+
+import (
+	"errors"
+	"fmt"
+	"io"
+	"os"
+	"slices"
+	"strings"
+
+	"github.com/lnashier/gonet"
+	"github.com/lnashier/gonet/internal/onnxfile"
+)
+
+// Model is a model that is ready to run. Any number of goroutines may use it at
+// the same time.
+type Model struct {
+	inputs  []Value
+	outputs []Value
+
+	steps     []step
+	values    int             // how many different values the steps have
+	constants map[int]*Tensor // by the number of the value
+	inputAt   []int           // the number of the value for each input
+	outputAt  []int
+}
+
+// Value describes an input or output of a model.
+type Value struct {
+	Name  string
+	Shape []int // -1 where the size may vary; nil if it is not known
+	Ints  bool  // holds integers, and not floating-point numbers
+}
+
+// step is an operator with the numbers of the values that it takes and returns.
+type step struct {
+	name    string // for errors
+	run     operator
+	inputs  []int // -1 for one that is left out
+	outputs []int
+	last    []int // values that no later step needs
+}
+
+// operator computes the outputs of a step. An input that is left out is nil. It
+// must not change its inputs, but may return them.
+type operator func(inputs []*Tensor) ([]*Tensor, error)
+
+// Load reads an ONNX model and prepares it. It returns gonet.ErrModel if the file
+// is invalid, and gonet.ErrUnsupported with the names of all operators that this
+// package does not have. It reads r to the end, so limit the size of files that
+// you do not trust.
+func Load(r io.Reader) (*Model, error) {
+	data, err := io.ReadAll(r)
+	if err != nil {
+		return nil, fmt.Errorf("onnx: load: %w", err)
+	}
+	m, err := newModel(data)
+	if err != nil {
+		if !errors.Is(err, gonet.ErrUnsupported) {
+			err = fmt.Errorf("%w: %w", gonet.ErrModel, err)
+		}
+		return nil, fmt.Errorf("onnx: load: %w", err)
+	}
+	return m, nil
+}
+
+// LoadFile reads an ONNX model from a file. See Load.
+func LoadFile(name string) (*Model, error) {
+	f, err := os.Open(name)
+	if err != nil {
+		return nil, fmt.Errorf("onnx: load: %w", err)
+	}
+	defer f.Close()
+	m, err := Load(f)
+	if err != nil {
+		return nil, fmt.Errorf("%s: %w", name, err)
+	}
+	return m, nil
+}
+
+func newModel(data []byte) (*Model, error) {
+	file, err := onnxfile.Parse(data)
+	if err != nil {
+		return nil, err
+	}
+	if len(file.Outputs) == 0 {
+		return nil, errors.New("no outputs")
+	}
+	if err := checkOperators(file); err != nil {
+		return nil, err
+	}
+
+	m := &Model{constants: map[int]*Tensor{}}
+	numbers := map[string]int{}
+	define := func(name string) int {
+		numbers[name] = m.values
+		m.values++
+		return numbers[name]
+	}
+	// find returns the number of a value that must be defined already.
+	find := func(name string) (int, error) {
+		if i, ok := numbers[name]; ok {
+			return i, nil
+		}
+		c := file.Constants[name]
+		if c == nil {
+			return 0, fmt.Errorf("%q is used before it is defined", name)
+		}
+		t, err := fromFile(c)
+		if err != nil {
+			return 0, fmt.Errorf("constant %q: %w", name, err)
+		}
+		i := define(name)
+		m.constants[i] = t
+		return i, nil
+	}
+
+	for _, in := range file.Inputs {
+		m.inputs = append(m.inputs, newValue(in))
+		m.inputAt = append(m.inputAt, define(in.Name))
+	}
+	for _, n := range file.Nodes {
+		run, err := operators[n.Operator](n, file.Opset)
+		if err != nil {
+			return nil, fmt.Errorf("%s: %w", n, err)
+		}
+		s := step{name: n.String(), run: run}
+		for _, name := range n.Inputs {
+			i := -1
+			if name != "" {
+				if i, err = find(name); err != nil {
+					return nil, fmt.Errorf("%s: %w", n, err)
+				}
+			}
+			s.inputs = append(s.inputs, i)
+		}
+		for _, name := range n.Outputs {
+			i := -1
+			if name != "" {
+				i = define(name)
+			}
+			s.outputs = append(s.outputs, i)
+		}
+		m.steps = append(m.steps, s)
+	}
+	for _, out := range file.Outputs {
+		i, err := find(out.Name)
+		if err != nil {
+			return nil, fmt.Errorf("output: %w", err)
+		}
+		m.outputs = append(m.outputs, newValue(out))
+		m.outputAt = append(m.outputAt, i)
+	}
+	m.findLastUses()
+	return m, nil
+}
+
+// checkOperators returns an error that names every operator that is missing.
+func checkOperators(file *onnxfile.Model) error {
+	var missing []string
+	for _, n := range file.Nodes {
+		name := n.Operator
+		if !n.Standard() {
+			name = n.Domain + "." + name
+		} else if operators[name] != nil {
+			continue
+		}
+		if !slices.Contains(missing, name) {
+			missing = append(missing, name)
+		}
+	}
+	if missing == nil {
+		return nil
+	}
+	slices.Sort(missing)
+	return fmt.Errorf("%w: operators %s", gonet.ErrUnsupported, strings.Join(missing, ", "))
+}
+
+func newValue(v onnxfile.Value) Value {
+	k, err := kindOf(v.Kind)
+	return Value{Name: v.Name, Shape: v.Dims, Ints: err == nil && k != floatKind}
+}
+
+// findLastUses notes after which step each value can be forgotten.
+func (m *Model) findLastUses() {
+	keep := map[int]bool{-1: true}
+	for i := range m.constants {
+		keep[i] = true
+	}
+	for _, i := range m.outputAt {
+		keep[i] = true
+	}
+	for s := len(m.steps) - 1; s >= 0; s-- {
+		for _, i := range slices.Concat(m.steps[s].inputs, m.steps[s].outputs) {
+			if !keep[i] {
+				keep[i] = true
+				m.steps[s].last = append(m.steps[s].last, i)
+			}
+		}
+	}
+}
+
+// Inputs describes what Run needs.
+func (m *Model) Inputs() []Value { return cloneValues(m.inputs) }
+
+// Outputs describes what Run returns.
+func (m *Model) Outputs() []Value { return cloneValues(m.outputs) }
+
+func cloneValues(values []Value) []Value {
+	values = slices.Clone(values)
+	for i := range values {
+		values[i].Shape = slices.Clone(values[i].Shape)
+	}
+	return values
+}
+
+// Run computes the model's outputs. It needs all inputs, by name, and returns
+// all outputs. It returns gonet.ErrShape if the inputs do not fit the model, and
+// gonet.ErrValue if a value in them does not, such as an unknown word number.
+func (m *Model) Run(inputs map[string]Tensor) (map[string]Tensor, error) {
+	values := make([]*Tensor, m.values)
+	for i, t := range m.constants {
+		values[i] = t
+	}
+	for i, in := range m.inputs {
+		t, ok := inputs[in.Name]
+		if !ok {
+			return nil, fmt.Errorf("onnx: %w: input %q is missing", gonet.ErrShape, in.Name)
+		}
+		if err := in.accepts(t); err != nil {
+			return nil, fmt.Errorf("onnx: input %q: %w", in.Name, err)
+		}
+		values[m.inputAt[i]] = &t
+	}
+	if len(inputs) > len(m.inputs) {
+		for name := range inputs {
+			if !slices.ContainsFunc(m.inputs, func(v Value) bool { return v.Name == name }) {
+				return nil, fmt.Errorf("onnx: %w: the model has no input %q", gonet.ErrShape, name)
+			}
+		}
+	}
+
+	var args []*Tensor
+	for _, s := range m.steps {
+		args = args[:0]
+		for _, i := range s.inputs {
+			if i < 0 {
+				args = append(args, nil)
+			} else {
+				args = append(args, values[i])
+			}
+		}
+		results, err := s.run(args)
+		if err != nil {
+			return nil, fmt.Errorf("onnx: %s: %w", s.name, err)
+		}
+		for j, i := range s.outputs {
+			if i < 0 {
+				continue
+			}
+			if j >= len(results) {
+				return nil, fmt.Errorf("onnx: %s: %w: output %d", s.name, gonet.ErrUnsupported, j)
+			}
+			values[i] = results[j]
+		}
+		for _, i := range s.last {
+			values[i] = nil // so that its memory can be reused
+		}
+	}
+
+	outputs := make(map[string]Tensor, len(m.outputs))
+	for i, out := range m.outputs {
+		outputs[out.Name] = *values[m.outputAt[i]]
+	}
+	return outputs, nil
+}
+
+// accepts returns an error if t does not have the kind and shape of the input.
+func (v Value) accepts(t Tensor) error {
+	if err := t.check(); err != nil {
+		return err
+	}
+	if (t.kind != floatKind) != v.Ints {
+		return fmt.Errorf("%w: got a tensor of type %s", gonet.ErrShape, t.kind)
+	}
+	if v.Shape == nil {
+		return nil
+	}
+	ok := len(t.shape) == len(v.Shape)
+	for i := 0; ok && i < len(t.shape); i++ {
+		ok = v.Shape[i] < 0 || t.shape[i] == v.Shape[i]
+	}
+	if !ok {
+		return fmt.Errorf("%w: got shape %v, want %v", gonet.ErrShape, t.shape, v.Shape)
+	}
+	return nil
+}

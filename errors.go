@@ -1,6 +1,10 @@
 package gonet
 
-import "errors"
+import (
+	"errors"
+
+	"github.com/lnashier/gonet/internal/onnxfile"
+)
 
 // Errors returned by this package wrap one of these, except for errors from
 // contexts, readers, writers and the file system. Check for them with errors.Is.
@@ -17,7 +21,7 @@ var (
 	ErrModel = errors.New("invalid model file")
 	// ErrUnsupported means that an ONNX model is valid, but contains something
 	// that gonet does not have.
-	ErrUnsupported = errors.New("unsupported model")
+	ErrUnsupported = onnxfile.ErrUnsupported
 	// ErrDiverged means that the loss or the weights grew without limit during
 	// training. A lower learning rate usually helps.
 	ErrDiverged = errors.New("training diverged")

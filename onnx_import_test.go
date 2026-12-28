@@ -11,11 +11,19 @@ import (
 	"strings"
 	"testing"
 	"testing/iotest"
+
+	"github.com/lnashier/gonet/internal/onnxfile"
+)
+
+const (
+	onnxInt32  = int(onnxfile.Int32)
+	onnxInt64  = int(onnxfile.Int64)
+	onnxDouble = int(onnxfile.Float64)
 )
 
 // onnxFile builds ONNX models for tests.
 type onnxFile struct {
-	graph  protobuf
+	graph  onnxfile.Message
 	opset  uint64
 	inputs []uint64 // the input's shape; 0 is a size that may vary
 }
@@ -23,12 +31,12 @@ type onnxFile struct {
 func newONNXFile(shape ...uint64) *onnxFile { return &onnxFile{opset: 17, inputs: shape} }
 
 func (f *onnxFile) constant(name string, kind int, values []float64, dims ...int) *onnxFile {
-	var t protobuf
+	var t onnxfile.Message
 	for _, d := range dims {
-		t.integer(1, uint64(d))
+		t.Integer(1, uint64(d))
 	}
-	t.integer(2, uint64(kind))
-	t.text(8, name)
+	t.Integer(2, uint64(kind))
+	t.Text(8, name)
 	var raw []byte
 	for _, v := range values {
 		switch kind {
@@ -44,8 +52,8 @@ func (f *onnxFile) constant(name string, kind int, values []float64, dims ...int
 			raw = append(raw, byte(v))
 		}
 	}
-	t.bytes(9, raw)
-	f.graph.bytes(5, t)
+	t.Bytes(9, raw)
+	f.graph.Bytes(5, t)
 	return f
 }
 
@@ -60,66 +68,65 @@ func packed(values []float32) (b []byte) {
 // node adds a step. In inputs and outputs, names are separated by spaces, and _
 // is one that is left out. An attribute is an int or a float32.
 func (f *onnxFile) node(operator, inputs, outputs string, attributes ...any) *onnxFile {
-	var n protobuf
+	var n onnxfile.Message
 	if domain, name, ok := strings.Cut(operator, ":"); ok {
-		n.text(7, domain)
+		n.Text(7, domain)
 		operator = name
 	}
 	for i, names := range []string{inputs, outputs} {
 		for _, name := range strings.Fields(names) {
-			n.text(i+1, strings.TrimPrefix(name, "_"))
+			n.Text(i+1, strings.TrimPrefix(name, "_"))
 		}
 	}
-	n.text(3, "the_"+operator)
-	n.text(4, operator)
+	n.Text(3, "the_"+operator)
+	n.Text(4, operator)
 	for i := 0; i < len(attributes); i += 2 {
-		var a protobuf
-		a.text(1, attributes[i].(string))
+		var a onnxfile.Message
+		a.Text(1, attributes[i].(string))
 		switch v := attributes[i+1].(type) {
 		case int:
-			a.integer(3, uint64(v))
+			a.Integer(3, uint64(v))
 		case string:
-			a.text(4, v)
+			a.Text(4, v)
 		case []float32:
-			a.bytes(7, packed(v))
+			a.Bytes(7, packed(v))
 		case float32:
-			a = append(a, 2<<3|5)
-			a = binary.LittleEndian.AppendUint32(a, math.Float32bits(v))
+			a.Fixed(2, math.Float32bits(v))
 		}
-		n.bytes(5, a)
+		n.Bytes(5, a)
 	}
-	f.graph.bytes(1, n)
+	f.graph.Bytes(1, n)
 	return f
 }
 
 func (f *onnxFile) model(outputs ...string) []byte {
-	var shape, tensor, kind, input, opset, model protobuf
+	var shape, tensor, kind, input, opset, model onnxfile.Message
 	for _, size := range f.inputs {
-		var d protobuf
+		var d onnxfile.Message
 		if size > 0 {
-			d.integer(1, size)
+			d.Integer(1, size)
 		} else {
-			d.text(2, "n")
+			d.Text(2, "n")
 		}
-		shape.bytes(1, d)
+		shape.Bytes(1, d)
 	}
-	tensor.integer(1, onnxFloat)
-	tensor.bytes(2, shape)
-	kind.bytes(1, tensor)
-	input.text(1, "x")
+	tensor.Integer(1, onnxFloat)
+	tensor.Bytes(2, shape)
+	kind.Bytes(1, tensor)
+	input.Text(1, "x")
 	if f.inputs != nil {
-		input.bytes(2, kind)
+		input.Bytes(2, kind)
 	}
-	graph := append(protobuf(nil), f.graph...)
-	graph.bytes(11, input)
+	graph := append(onnxfile.Message(nil), f.graph...)
+	graph.Bytes(11, input)
 	for _, name := range outputs {
-		var out protobuf
-		out.text(1, name)
-		graph.bytes(12, out)
+		var out onnxfile.Message
+		out.Text(1, name)
+		graph.Bytes(12, out)
 	}
-	opset.integer(2, f.opset)
-	model.bytes(8, opset)
-	model.bytes(7, graph)
+	opset.Integer(2, f.opset)
+	model.Bytes(8, opset)
+	model.Bytes(7, graph)
 	return model
 }
 
@@ -337,31 +344,31 @@ func TestImportONNXFormats(t *testing.T) {
 		}
 		return b
 	}
-	tensor := func(name string, kind uint64, field int, values []byte, dims ...byte) protobuf {
-		var t protobuf
-		t.bytes(1, dims) // a packed list
-		t.integer(2, kind)
-		t.text(8, name)
-		t.bytes(field, values)
+	tensor := func(name string, kind, field int, values []byte, dims ...byte) onnxfile.Message {
+		var t onnxfile.Message
+		t.Bytes(1, dims) // a packed list
+		t.Integer(2, uint64(kind))
+		t.Text(8, name)
+		t.Bytes(field, values)
 		return t
 	}
 	f := newONNXFile(0, 2)
-	f.graph.bytes(5, tensor("w", onnxFloat, 4, packed([]float32{1, 2, 3, 4}), 2, 2))
-	f.graph.bytes(5, tensor("b", onnxDouble, 10, doubles(5, 6), 2))
-	f.graph.bytes(5, tensor("shape", onnxInt64, 7, append(bytes.Repeat([]byte{0xff}, 9), 1, 2), 2)) // -1 and 2
+	f.graph.Bytes(5, tensor("w", onnxFloat, 4, packed([]float32{1, 2, 3, 4}), 2, 2))
+	f.graph.Bytes(5, tensor("b", onnxDouble, 10, doubles(5, 6), 2))
+	f.graph.Bytes(5, tensor("shape", onnxInt64, 7, append(bytes.Repeat([]byte{0xff}, 9), 1, 2), 2)) // -1 and 2
 	f.constant("c", onnxInt32, []float64{-1, 2}, 2)
 	// Older files list constants as inputs, too.
-	var listed protobuf
-	listed.text(1, "w")
-	f.graph.bytes(11, listed)
+	var listed onnxfile.Message
+	listed.Text(1, "w")
+	f.graph.Bytes(11, listed)
 	// A constant can also be a step.
-	var value, step protobuf
-	value.text(1, "value")
-	value.bytes(5, tensor("", onnxFloat, 4, packed([]float32{10}), 1))
-	step.text(2, "ten")
-	step.text(4, "Constant")
-	step.bytes(5, value)
-	f.graph.bytes(1, step)
+	var value, step onnxfile.Message
+	value.Text(1, "value")
+	value.Bytes(5, tensor("", onnxFloat, 4, packed([]float32{10}), 1))
+	step.Text(2, "ten")
+	step.Text(4, "Constant")
+	step.Bytes(5, value)
+	f.graph.Bytes(1, step)
 
 	nn, err := ImportONNX(bytes.NewReader(f.node("Reshape", "x shape", "a").node("Gemm", "a w b", "d").
 		node("Mul", "d c", "e").node("Add", "e ten", "y").model("y")))
@@ -373,14 +380,14 @@ func TestImportONNXFormats(t *testing.T) {
 		t.Errorf("Predict = %v, want 1 and 34", got)
 	}
 
-	var external protobuf
-	external.integer(1, 2)
-	external.integer(1, 1)
-	external.integer(2, onnxFloat)
-	external.text(8, "w")
-	external.integer(14, 1)
+	var external onnxfile.Message
+	external.Integer(1, 2)
+	external.Integer(1, 1)
+	external.Integer(2, onnxFloat)
+	external.Text(8, "w")
+	external.Integer(14, 1)
 	f = newONNXFile(0, 2)
-	f.graph.bytes(5, external)
+	f.graph.Bytes(5, external)
 	if _, err := ImportONNX(bytes.NewReader(f.node("Gemm", "x w", "y").model("y"))); !errors.Is(err, ErrUnsupported) {
 		t.Errorf("weights in another file: %v, want ErrUnsupported", err)
 	}
@@ -485,7 +492,7 @@ func TestImportONNXRejects(t *testing.T) {
 		{"no outputs", base().node("Gemm", "x w1", "y").model(), ErrModel, "no outputs"},
 		{"defined twice", base().node("Gemm", "x w1", "y").node("Relu", "y", "y").model("y"), ErrModel, "twice"},
 		{"circle", base().node("Gemm", "x w1", "a").node("Relu", "a", "x").model("a"), ErrModel, "twice"},
-		{"too few values", base().constant("c", onnxFloat, []float64{1}, 2, 2).node("Gemm", "x c", "y").model("y"), ErrModel, "bytes"},
+		{"too few values", base().constant("c", onnxFloat, []float64{1}, 2, 2).node("Gemm", "x c", "y").model("y"), ErrModel, "1 values"},
 		{"huge shape", base().constant("c", onnxFloat, []float64{1}, 1<<30, 1<<30).node("Gemm", "x c", "y").model("y"), ErrModel, "shape"},
 		{"negative shape", base().constant("c", onnxFloat, []float64{1}, -1, -1).node("Gemm", "x c", "y").model("y"), ErrModel, "shape"},
 		{"NaN", base().constant("c", onnxFloat, []float64{math.NaN(), 1}, 2, 1).node("Gemm", "x c", "y").model("y"), ErrModel, "NaN"},
