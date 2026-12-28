@@ -1,6 +1,6 @@
 # Running image models in pure Go
 
-Status: approved, not started.
+Status: approved, being built.
 
 ## Goal
 
@@ -83,7 +83,9 @@ We suggest starting with this in an example, and moving it into the SDK once we 
 
 ## Build order
 
-1. `Conv` in all forms and the simple operators, correct but not fast. Seven of the ten models should run after this.
+1. **Done:** `Conv` in all forms and the simple operators, correct but not fast. They pass 43 official test cases, and
+   match a slow reference for 800 random settings. We expect seven of the ten models to run now, but have not tried real
+   ones yet. Images with three dimensions, such as scans of a body, are not supported.
 2. `Resize`, for DINOv2 and YOLOS.
 3. Fast convolutions: prepared weights, several cores, depthwise loops in assembly, merged steps.
 4. Comparison with `onnxruntime`, an example that recognizes photos, documentation.

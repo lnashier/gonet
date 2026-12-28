@@ -1,7 +1,6 @@
 package onnx
 
 import (
-	"archive/zip"
 	"bytes"
 	"errors"
 	"io"
@@ -10,6 +9,7 @@ import (
 	"os"
 	"path/filepath"
 	"reflect"
+	"strconv"
 	"strings"
 	"sync"
 	"testing"
@@ -66,18 +66,36 @@ func (f *file) constant(name string, data []byte, kind uint64, dims ...uint64) *
 	return f
 }
 
-// step adds a node. A setting with an integer follows the operator's name, as in
-// "y = Gemm:transB=1(a, b)".
+// step adds a node. Settings follow the operator's name, as in
+// "y = Conv:group=2;strides=2,1(x, w)". A single number is a number, more are a
+// list, and [2] is a list with one. Anything else is a text.
 func (f *file) step(line string) *file {
 	outputs, call, _ := strings.Cut(line, " = ")
 	operator, inputs, _ := strings.Cut(strings.TrimSuffix(call, ")"), "(")
-	operator, setting, _ := strings.Cut(operator, ":")
+	operator, settings, _ := strings.Cut(operator, ":")
 	var n onnxfile.Message
-	if name, number, ok := strings.Cut(setting, "="); ok {
+	for _, setting := range strings.Split(settings, ";") {
+		name, value, ok := strings.Cut(setting, "=")
+		if !ok {
+			continue
+		}
 		var a onnxfile.Message
 		a.Text(1, name)
-		a.Integer(3, uint64(number[0]-'0'))
-		a.Integer(20, 2)
+		list := strings.Split(strings.Trim(value, "[]"), ",")
+		if _, err := strconv.Atoi(list[0]); err != nil {
+			a.Text(4, value)
+			a.Integer(20, 3)
+		} else if len(list) == 1 && value[0] != '[' {
+			v, _ := strconv.Atoi(value)
+			a.Integer(3, uint64(v))
+			a.Integer(20, 2)
+		} else {
+			for _, s := range list {
+				v, _ := strconv.Atoi(s)
+				a.Integer(8, uint64(v))
+			}
+			a.Integer(20, 7)
+		}
 		n.Bytes(5, a)
 	}
 	for _, name := range strings.Split(inputs, ", ") {
@@ -185,8 +203,8 @@ func TestLoadRejects(t *testing.T) {
 		want error
 		text string
 	}{
-		{"missing operators", newFile("x").step("a = Conv(x)").step("b = com.example.Relu(a)").step("c = Conv(b)").step("y = Abs(c)").build("y"),
-			gonet.ErrUnsupported, "operators Abs, Conv, com.example.Relu"},
+		{"missing operators", newFile("x").step("a = LSTM(x)").step("b = com.example.Relu(a)").step("c = Conv(b)").step("y = Abs(c)").build("y"),
+			gonet.ErrUnsupported, "operators Abs, LSTM, com.example.Relu"},
 		{"unknown value", newFile("x").step("y = Relu(z)").build("y"), gonet.ErrModel, `"z"`},
 		{"wrong order", newFile("x").step("y = Relu(z)").step("z = Relu(x)").build("y"), gonet.ErrModel, `"z"`},
 		{"unknown output", newFile("x").step("y = Relu(x)").build("z"), gonet.ErrModel, `"z"`},
@@ -229,25 +247,12 @@ func TestLoadFile(t *testing.T) {
 
 // FuzzRun checks that no model makes Load or Run panic.
 func FuzzRun(f *testing.F) {
-	r, err := zip.OpenReader("testdata/operators.zip")
-	if err != nil {
-		f.Fatal(err)
+	for _, files := range readCases(f) {
+		f.Add(files["model.onnx"], int64(1), 2)
 	}
-	defer r.Close()
-	for _, entry := range r.File {
-		if filepath.Base(entry.Name) != "model.onnx" {
-			continue
-		}
-		content, err := entry.Open()
-		if err != nil {
-			f.Fatal(err)
-		}
-		data, err := io.ReadAll(content)
-		if err != nil {
-			f.Fatal(err)
-		}
-		f.Add(data, int64(1), 2)
-	}
+	f.Add(newFile("x:float:0000", "w:float:0000").step("a = Conv:group=2;pads=1,0,2,1;strides=2,1;dilations=1,2(x, w)").step("b = Clip(a)").
+		step("c = MaxPool:kernel_shape=2,3;ceil_mode=1;pads=1,1,0,1(b)").step("d = AveragePool:kernel_shape=3,2;auto_pad=SAME_LOWER(c)").
+		step("e = GlobalAveragePool(d)").step("y = Flatten:axis=2(e)").build("y"), int64(1), 4)
 	f.Add(newFile("x:float:02", "ids:int:0").step("a = MatMul(x, x)").step("b = Gather(a, ids)").step("s = Shape(b)").
 		step("c = Expand(b, s)").step("d = Slice(c, ids, s)").step("y = Reshape(d, ids)").build("y"), int64(-1), 3)
 	maxValues = 1 << 12

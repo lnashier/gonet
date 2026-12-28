@@ -45,10 +45,18 @@ func init() {
 		"MatMul":             simple(2, 2, func(in []*Tensor) (*Tensor, error) { return matMul(in[0], in[1]) }),
 		"Gemm":               gemm,
 
+		"Conv":               convolution,
+		"MaxPool":            maxPool,
+		"AveragePool":        averagePool,
+		"GlobalAveragePool":  simple(1, 1, globalAveragePool),
+		"BatchNormalization": batchNormalization,
+		"Clip":               clip,
+
 		"Cast":            cast,
 		"Concat":          concat,
 		"ConstantOfShape": constantOfShape,
 		"Expand":          simple(2, 2, expand),
+		"Flatten":         flatten,
 		"Gather":          gather,
 		"Identity":        simple(1, 1, func(in []*Tensor) (*Tensor, error) { return in[0], nil }),
 		"Reshape":         reshape,

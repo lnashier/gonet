@@ -1,11 +1,13 @@
 package onnx
 
 import (
-	"archive/zip"
+	"archive/tar"
 	"bytes"
+	"compress/gzip"
 	"fmt"
 	"io"
 	"math"
+	"os"
 	"path"
 	"slices"
 	"testing"
@@ -13,29 +15,42 @@ import (
 	"github.com/lnashier/gonet/internal/onnxfile"
 )
 
-// TestOperators runs the test cases of the ONNX project; see testdata/README.md.
-func TestOperators(t *testing.T) {
-	r, err := zip.OpenReader("testdata/operators.zip")
+// readCases returns the files of each test case of the ONNX project.
+func readCases(t testing.TB) map[string]map[string][]byte {
+	t.Helper()
+	f, err := os.Open("testdata/operators.tar.gz")
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer r.Close()
+	defer f.Close()
+	unpacked, err := gzip.NewReader(f)
+	if err != nil {
+		t.Fatal(err)
+	}
 	cases := map[string]map[string][]byte{}
-	for _, f := range r.File {
-		content, err := f.Open()
+	for r := tar.NewReader(unpacked); ; {
+		header, err := r.Next()
+		if err == io.EOF {
+			return cases
+		}
 		if err != nil {
 			t.Fatal(err)
 		}
-		data, err := io.ReadAll(content)
+		data, err := io.ReadAll(r)
 		if err != nil {
 			t.Fatal(err)
 		}
-		name, file := path.Split(f.Name)
+		name, file := path.Split(header.Name)
 		if cases[name] == nil {
 			cases[name] = map[string][]byte{}
 		}
 		cases[name][file] = data
 	}
+}
+
+// TestOperators runs the test cases of the ONNX project; see testdata/README.md.
+func TestOperators(t *testing.T) {
+	cases := readCases(t)
 
 	tested := map[string]bool{}
 	for name, files := range cases {
@@ -61,7 +76,11 @@ func TestOperators(t *testing.T) {
 				t.Fatal(err)
 			}
 			for i, out := range m.outputs {
-				if err := same(outputs[out.Name], readTensor(t, files[fmt.Sprintf("output_%d.pb", i)]), 1e-5); err != nil {
+				tolerance := 1e-5
+				if path.Clean(name) == "averagepool_2d_ceil_last_window_starts_on_pad" {
+					tolerance = 1e-4 // its results are rounded to four digits
+				}
+				if err := same(outputs[out.Name], readTensor(t, files[fmt.Sprintf("output_%d.pb", i)]), tolerance); err != nil {
 					t.Errorf("output %s: %v", out.Name, err)
 				}
 			}
