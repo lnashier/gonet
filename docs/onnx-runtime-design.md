@@ -1,6 +1,6 @@
 # Running language models in pure Go
 
-Status: approved, being built
+Status: built. Two goals were just missed; see the end of the build order.
 
 ## Goal
 
@@ -118,7 +118,17 @@ Each step is a separate change with its own tests.
 4. **Done:** simplification, vector versions of the exponential and GELU, and reusing memory between steps. The same texts
    take 39 ms and 14 ms, and 86 ms and 27 ms. A run allocates 1 MB instead of 84 MB for 128 word parts. Matrices are now
    about 70% of the time on one core. We did not merge the steps of attention, because little time is left in them.
-5. Comparison with `onnxruntime`, an example that searches texts, and documentation.
+5. **Done:** comparison with `onnxruntime`, an example that searches texts, and documentation. The numbers are in
+   [the example](../examples/embeddings/README.md#results).
+
+**The goals, compared with the results:**
+
+- **All four models work** without changes, and give the results of `onnxruntime` except for rounding. For bert-base-uncased,
+  the largest difference is 0.00034, more than the 0.0001 we aimed for. Its values go up to 27, and `onnxruntime` differs as
+  much from itself with other settings. So the example now compares relative to the largest value.
+- **One core:** 0.96 to 1.11 times the time of `onnxruntime`, better than our goal of 1.3.
+- **Eight cores:** 1.7 to 2.5 times. Our goal was 2, which only bert-base-uncased meets.
+- **x86-64** is tested, but we have not compared the speed with `onnxruntime` there.
 
 ## Decisions
 

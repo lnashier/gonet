@@ -10,6 +10,8 @@ We built it for tabular data: rows of numbers and categories, such as transactio
 your service is written in Go and your model fits in a few megabytes, you don't need a Python server next to it. You
 train, save, load and predict with one library that uses only the Go standard library.
 
+It also [runs small language models](#run-language-models) that others have trained, for example to search texts by meaning.
+
 ```go
 nn, err := gonet.LoadFile("fraud.json")
 if err != nil {
@@ -20,6 +22,7 @@ output, err := nn.PredictRecord(gonet.Record{"amount": 80, "country": "DE"})
 
 **Contents:** [Where gonet shines](#where-gonet-shines) · [Install](#install) · [Quick start](#quick-start) ·
 [Prepare your data](#prepare-your-data) · [Train](#train) · [Measure](#measure) · [Save and load](#save-and-load) ·
+[Run language models](#run-language-models) ·
 [Run in production](#run-in-production) · [Know the limits](#know-the-limits) · [Examples](#examples)
 
 ## Where gonet shines
@@ -42,10 +45,10 @@ logistic regression. The differences were too small to rank them; see
 
 | You need                                             | Consider                                       |
 |------------------------------------------------------|------------------------------------------------|
-| Images, audio or text                                | PyTorch or a pretrained model                  |
+| To train on images, audio or text                    | PyTorch or a pretrained model                  |
 | GPUs, or networks with many millions of weights      | PyTorch or JAX                                 |
 | The best score on tabular data, whatever the tooling | Try gradient boosting, such as XGBoost, as well |
-| To run image, language or tree models trained elsewhere | An ONNX runtime; gonet imports [simple networks](#exchange-models-with-other-tools) only |
+| To run image or tree models, or chatbots             | An ONNX runtime, or a tool made for them       |
 
 ## Install
 
@@ -299,6 +302,44 @@ In the other direction, `nn.ExportONNX(w)` writes a network for use outside Go. 
 the `Encoder`, and uses 32-bit numbers. Inputs that are large but differ little, such as Unix timestamps, lose precision;
 subtract a fixed start time before you train.
 
+## Run language models
+
+The package `gonet/onnx` runs language models of BERT size in pure Go. Use them to search texts by meaning, find similar
+ones or sort them into categories. You need the model as an ONNX file; many models on Hugging Face include one:
+
+```go
+model, err := onnx.LoadFile("model.onnx")
+if err != nil {
+	return err
+}
+outputs, err := model.Run(map[string]onnx.Tensor{
+	"input_ids":      onnx.Ints(ids, 1, len(ids)), // one text
+	"attention_mask": onnx.Ints(mask, 1, len(ids)),
+	"token_type_ids": onnx.Ints(types, 1, len(ids)),
+})
+if err != nil {
+	return err
+}
+states := outputs["last_hidden_state"].Floats()
+```
+
+`model.Inputs()` and `model.Outputs()` tell you the names. Any number of goroutines can use one model.
+
+We tested all-MiniLM-L6-v2, bge-small-en-v1.5, DistilBERT and bert-base-uncased. Their results match `onnxruntime`, and
+on one core of an Apple M1 Max, they take 4% less to 11% more time for a text of 128 word parts. On eight cores, they
+take about twice as long; see [the comparison](examples/embeddings/README.md#results).
+
+- **Text to numbers:** models take the numbers of word parts, not text. The package does not convert text yet, but the
+  [text search example](examples/embeddings/README.md) has a small version for English that you can copy.
+- **Other models** work if they use only the operators that the package has. If not, `LoadFile` returns `ErrUnsupported`
+  with the names of those that are missing. Models with 8-bit or 16-bit numbers, or with weights in a second file, are not
+  supported.
+- **Memory:** a model takes about as much as its file.
+- **Files you don't trust:** a damaged file gives an error, but a model can ask for a lot of memory and time. Load only
+  models from sources you trust.
+
+To train a simple network from an ONNX file further, [import it](#exchange-models-with-other-tools) instead.
+
 ## Run in production
 
 - **Concurrency:** any number of goroutines can predict with one network at the same time. Nothing else may use a
@@ -306,10 +347,10 @@ subtract a fixed start time before you train.
 - **Errors:** check them with `errors.Is` against `ErrConfig`, `ErrShape`, `ErrValue`, `ErrModel`, `ErrUnsupported` and
   `ErrDiverged`.
   `ErrShape` and `ErrValue` mean that the data is wrong, so a service can answer those with status 400.
-- **CPU:** `Fit`, `Evaluate` and `PredictBatch` use several cores when there is enough work, up to `GOMAXPROCS`.
+- **CPU:** `onnx.Model.Run`, `Fit`, `Evaluate` and `PredictBatch` use several cores when there is enough work, up to `GOMAXPROCS`.
   `Predict` and `PredictRecord` use one.
 - **Vector instructions:** on ARM64, and on x86-64 with AVX2, the innermost loops are written in Go assembly. This needs
-  no cgo, and does not change any result. Build with `-tags purego` to use ordinary Go everywhere.
+  no cgo, and does not change any result, except for rounding in the `onnx` package. Build with `-tags purego` to use ordinary Go everywhere.
 - **Logs:** gonet prints nothing. Use `OnEpoch` to follow the training.
 
 The [fraud example](examples/fraud/README.md#score-a-transaction) has a small HTTP service that shows these together.
@@ -329,6 +370,8 @@ The [fraud example](examples/fraud/README.md#score-a-transaction) has a small HT
 
 - [Fraud scoring](examples/fraud/README.md): trains on 170,000 real transactions, compares the results with
   scikit-learn, and serves the model over HTTP.
+- [Text search](examples/embeddings/README.md): finds texts by meaning with a language model, and compares four models with
+  `onnxruntime`.
 - [OR, XOR, sine and handwritten digits](examples/feedforward/README.md): small examples for each kind of task.
 
 The [package documentation](https://pkg.go.dev/github.com/lnashier/gonet) describes every function.

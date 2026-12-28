@@ -50,3 +50,9 @@ jobs:
       - name: Test fraud example
         working-directory: examples/fraud
         run: go test -race ./...
+      - name: Vet text search example
+        working-directory: examples/embeddings
+        run: go vet ./...
+      - name: Test text search example
+        working-directory: examples/embeddings
+        run: go test -race ./...
