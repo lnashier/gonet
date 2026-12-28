@@ -2,7 +2,9 @@
 
 This file lists the changes that matter to users of gonet. Until v1.0, a new minor version may change the API.
 
-## Unreleased
+## v0.2.0 (2026-12-27)
+
+gonet now also runs language and image models that were trained elsewhere. Code for v0.1.0 works without changes.
 
 ### Added
 
