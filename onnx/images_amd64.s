@@ -131,3 +131,75 @@ loop:
 	JNZ     loop
 	VZEROUPPER
 	RET
+
+// func sumRowsVector(dst, x *float32, n, width, step int, offsets *int, weights *float32, count int, start float32)
+TEXT ·sumRowsVector(SB), NOSPLIT, $0-68
+	CMPB ·useWide(SB), $0
+	JEQ  narrow
+	JMP  ·sumRowsWide(SB)
+
+narrow:
+	MOVQ dst+0(FP), DI
+	MOVQ x+8(FP), SI
+	MOVQ n+16(FP), CX
+	MOVQ width+24(FP), R10
+	MOVQ step+32(FP), R11
+	MOVQ offsets+40(FP), BX
+	MOVQ weights+48(FP), DX
+	MOVQ count+56(FP), R8
+	SHLQ $2, R10
+	SHLQ $2, R11
+	LEAQ (R11)(R11*2), R12
+
+	// From the last 16 columns to the first, so that values after the end of a
+	// row are replaced by those of the next one.
+	LEAQ -64(DI)(CX*4), DI
+	LEAQ -64(SI)(CX*4), SI
+	VBROADCASTSS start+64(FP), Y15
+
+loop:
+	// Y0 to Y7 are the sums, two for each row.
+	VMOVAPS Y15, Y0
+	VMOVAPS Y15, Y1
+	VMOVAPS Y15, Y2
+	VMOVAPS Y15, Y3
+	VMOVAPS Y15, Y4
+	VMOVAPS Y15, Y5
+	VMOVAPS Y15, Y6
+	VMOVAPS Y15, Y7
+	XORQ AX, AX
+
+point:
+	MOVQ (BX)(AX*8), R9
+	LEAQ (SI)(R9*4), R9
+	VBROADCASTSS (DX)(AX*4), Y8
+	VFMADD231PS (R9), Y8, Y0
+	VFMADD231PS 32(R9), Y8, Y1
+	VFMADD231PS (R9)(R11*1), Y8, Y2
+	VFMADD231PS 32(R9)(R11*1), Y8, Y3
+	VFMADD231PS (R9)(R11*2), Y8, Y4
+	VFMADD231PS 32(R9)(R11*2), Y8, Y5
+	VFMADD231PS (R9)(R12*1), Y8, Y6
+	VFMADD231PS 32(R9)(R12*1), Y8, Y7
+	INCQ AX
+	CMPQ AX, R8
+	JLT  point
+
+	MOVQ DI, R9
+	VMOVUPS Y0, (R9)
+	VMOVUPS Y1, 32(R9)
+	ADDQ R10, R9
+	VMOVUPS Y2, (R9)
+	VMOVUPS Y3, 32(R9)
+	ADDQ R10, R9
+	VMOVUPS Y4, (R9)
+	VMOVUPS Y5, 32(R9)
+	ADDQ R10, R9
+	VMOVUPS Y6, (R9)
+	VMOVUPS Y7, 32(R9)
+	SUBQ $64, DI
+	SUBQ $64, SI
+	SUBQ $16, CX
+	JNZ  loop
+	VZEROUPPER
+	RET

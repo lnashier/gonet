@@ -3,6 +3,7 @@
 package onnx
 
 import (
+	"fmt"
 	"testing"
 
 	"github.com/lnashier/gonet/internal/cpu"
@@ -35,7 +36,7 @@ func TestVersions(t *testing.T) {
 				"MultiplyTile": TestMultiplyTile, "MatMul": TestMatMul, "PrepareWeights": TestPrepareWeights, "Fold": TestFold, "RunOnCores": TestRunOnCores,
 				"Gelu": TestGeluList, "Sigmoid": TestSigmoidList, "Softmax": TestSoftmaxList, "Mish": TestMish,
 				"MatMulInteger": TestMatMulInteger, "ConvInteger": TestConvInteger,
-				"SumProducts": TestSumProducts, "OnePoint": TestOnePoint, "Convolution": TestConvolution, "PreparedConvolution": TestPreparedConvolution, "KeepConvolution": TestKeepConvolution,
+				"SumProducts": TestSumProducts, "SumRows": TestSumRows, "OnePoint": TestOnePoint, "Convolution": TestConvolution, "PreparedConvolution": TestPreparedConvolution, "KeepConvolution": TestKeepConvolution,
 			} {
 				t.Run(name, test)
 			}
@@ -59,6 +60,14 @@ func BenchmarkVersions(b *testing.B) {
 			b.Run("MatMul", BenchmarkMatMul)
 			b.Run("Functions", BenchmarkFunctions)
 			b.Run("Convolution", BenchmarkConvolution)
+			b.Run("Images", BenchmarkImages)
+		})
+	}
+	// Other depths of blocks for AVX-512.
+	for _, depth := range []int{maxBlockDepth, 3 * maxBlockDepth / 4} {
+		blockDepth = depth
+		b.Run(fmt.Sprint("AVX-512, depth ", depth), func(b *testing.B) {
+			b.Run("MatMul", BenchmarkMatMul)
 			b.Run("Images", BenchmarkImages)
 		})
 	}

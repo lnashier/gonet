@@ -8,6 +8,8 @@ const tileRows, tileColumns = 8, 12
 
 const maxTileRows, maxTileColumns = tileRows, tileColumns
 
+const blockDepth = maxBlockDepth
+
 // There is no faster way for tiles with few rows.
 const partRows = 0
 
@@ -30,3 +32,23 @@ func sigmoidVector(dst, src *float32, n int) { panic("not available") }
 func mishVector(dst, src *float32, n int) { panic("not available") }
 
 func splitVector(a, b, src *float32, n int) { panic("not available") }
+
+func sumRowsVector(*float32, *float32, int, int, int, *int, *float32, int, float32) {
+	panic("not available")
+}
+
+func sumVector(*float32, int) float64 { panic("not available") }
+
+func squaresVector(*float32, int, float64) float64 { panic("not available") }
+
+func scaleVector(dst, x *float32, n int, minus, factor float32) { panic("not available") }
+
+func maxVector(*float32, int) float32 { panic("not available") }
+
+func addVector(dst, a, b *float32, n int) { panic("not available") }
+
+func subtractVector(dst, a, b *float32, n int) { panic("not available") }
+
+func multiplyVector(dst, a, b *float32, n int) { panic("not available") }
+
+func divideVector(dst, a, b *float32, n int) { panic("not available") }

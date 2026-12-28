@@ -191,6 +191,36 @@ func TestKeepConvolution(t *testing.T) {
 	}
 }
 
+// TestSumRows checks four rows at once, whose last values the next rows replace.
+func TestSumRows(t *testing.T) {
+	if !useVectors {
+		t.Skip("there is no assembly version")
+	}
+	rng := rand.New(rand.NewPCG(1, 35))
+	for width := 1; width < 70; width++ {
+		for _, count := range []int{1, 2, 3, 9, 25} {
+			n, step := roundUp(width, imageLanes), width+rng.IntN(50)
+			offsets := make([]int, count)
+			for i := range offsets {
+				offsets[i] = rng.IntN(100)
+			}
+			offsets[0] = 100
+			x, weights := randomFloats(rng, 100+3*step+n), randomFloats(rng, count)
+			got := make([]float32, 3*width+n)
+			sumRowsVector(&got[0], &x[0], n, width, step, &offsets[0], &weights[0], count, 0.5)
+			for i, v := range got[:4*width] {
+				want := 0.5
+				for k, offset := range offsets {
+					want += float64(x[offset+i/width*step+i%width]) * float64(weights[k])
+				}
+				if math.Abs(float64(v)-want) > 1e-5 {
+					t.Fatalf("width %d, %d products, value %d: got %v, want %v", width, count, i, v, want)
+				}
+			}
+		}
+	}
+}
+
 // TestOnePoint compares images with a single point with larger ones, whose first
 // point must have the same result.
 func TestOnePoint(t *testing.T) {
@@ -259,11 +289,12 @@ func BenchmarkConvolution(b *testing.B) {
 		b.Run(fmt.Sprintf("%d,%d,%d,%d,%d", filters, depth, size, step, image), func(b *testing.B) {
 			points := 0
 			for b.Loop() {
-				out, err := m.run(b.Context(), map[string]Tensor{"x": x})
+				out, err := m.steps[0].run([]*Tensor{&x, m.constants[m.steps[0].inputs[1]]})
 				if err != nil {
 					b.Fatal(err)
 				}
-				points = len(out["y"].floats)
+				points = len(out[0].floats)
+				out[0].release() // as in a model, where the memory is used again
 			}
 			b.ReportMetric(float64(points*depth*size*size)*float64(b.N)/float64(b.Elapsed().Nanoseconds()), "products/ns")
 		})

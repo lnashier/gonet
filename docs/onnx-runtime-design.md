@@ -129,7 +129,9 @@ Each step is a separate change with its own tests.
 - **One core:** 0.96 to 1.11 times the time of `onnxruntime`, better than our goal of 1.3.
 - **Eight cores:** 1.7 to 2.5 times. Our goal was 2, which only bert-base-uncased meets.
 - **x86-64:** 1.3 to 1.5 times on one core of an Intel Xeon 6975P-C, which misses our goal, and 1.5 to 2 times on four. On an
-  AMD EPYC 9V74, whose AVX-512 is slower, it was 1.1 to 1.3 times and 1.1 to 1.5 times.
+  AMD EPYC 9V74, whose AVX-512 is slower, it was 1.1 to 1.3 times and 1.1 to 1.5 times. Since then, we have halved the
+  blocks for AVX-512, so that they fit into the first cache, and written vector loops for normalizing, adding and the
+  maximum in softmax. We have not measured these on a server yet.
 
 ## Decisions
 

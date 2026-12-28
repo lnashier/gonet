@@ -105,61 +105,70 @@ func softmaxList(dst, src []float32) {
 		sum += expVector(&last[0], &last[0], lanes, largest)
 		copy(dst[n:len(src)], last[:])
 	}
-	factor := 1 / sum
-	for i, v := range dst[:len(src)] {
-		dst[i] = v * factor
+	scaleList(dst[:len(src)], dst[:len(src)], 0, 1/sum)
+}
+
+// listLanes is how many values the assembly versions for lists take at once.
+const listLanes = 16
+
+// wholeLanes returns how many of n values to give to them.
+func wholeLanes(n int) int {
+	if !useVectors {
+		return 0
 	}
+	return n / listLanes * listLanes
 }
 
 // largestOf returns the largest value, or NaN if there is one.
 func largestOf(x []float32) float32 {
-	a := float32(math.Inf(-1))
-	b, c, d := a, a, a
-	for ; len(x) >= 4; x = x[4:] {
-		a, b, c, d = max(a, x[0]), max(b, x[1]), max(c, x[2]), max(d, x[3])
+	largest := float32(math.Inf(-1))
+	if n := wholeLanes(len(x)); n > 0 {
+		largest = maxVector(&x[0], n)
+		x = x[n:]
 	}
 	for _, v := range x {
-		a = max(a, v)
+		largest = max(largest, v)
 	}
-	return max(a, b, c, d)
+	return largest
 }
 
 // normalizeList moves and scales the values so that their average is 0 and
 // their variance 1, and writes them to dst, which may be x. It returns the
 // average and the factor.
 func normalizeList(dst, x []float32, epsilon float64) (mean, factor float64) {
-	var a, b, c, d float64
-	rest := x
-	for ; len(rest) >= 4; rest = rest[4:] {
-		a += float64(rest[0])
-		b += float64(rest[1])
-		c += float64(rest[2])
-		d += float64(rest[3])
+	n := wholeLanes(len(x))
+	sum := 0.0
+	if n > 0 {
+		sum = sumVector(&x[0], n)
 	}
-	for _, v := range rest {
-		a += float64(v)
+	for _, v := range x[n:] {
+		sum += float64(v)
 	}
-	mean = (a + b + c + d) / float64(len(x))
+	mean = sum / float64(len(x))
 
-	a, b, c, d = 0, 0, 0, 0
-	for rest = x; len(rest) >= 4; rest = rest[4:] {
-		p, q, r, s := float64(rest[0])-mean, float64(rest[1])-mean, float64(rest[2])-mean, float64(rest[3])-mean
-		a += p * p
-		b += q * q
-		c += r * r
-		d += s * s
+	squares := 0.0
+	if n > 0 {
+		squares = squaresVector(&x[0], n, mean)
 	}
-	for _, v := range rest {
-		a += (float64(v) - mean) * (float64(v) - mean)
+	for _, v := range x[n:] {
+		d := float64(v) - mean
+		squares += d * d
 	}
-	factor = 1 / math.Sqrt((a+b+c+d)/float64(len(x))+epsilon)
-
-	m, f := float32(mean), float32(factor)
-	dst = dst[:len(x)]
-	for i, v := range x {
-		dst[i] = (v - m) * f
-	}
+	factor = 1 / math.Sqrt(squares/float64(len(x))+epsilon)
+	scaleList(dst, x, float32(mean), float32(factor))
 	return mean, factor
+}
+
+// scaleList writes (x-minus) * factor for each value to dst, which may be x.
+func scaleList(dst, x []float32, minus, factor float32) {
+	dst = dst[:len(x)]
+	n := wholeLanes(len(x))
+	if n > 0 {
+		scaleVector(&dst[0], &x[0], n, minus, factor)
+	}
+	for i := n; i < len(x); i++ {
+		dst[i] = (x[i] - minus) * factor
+	}
 }
 
 // The following write the result for two lists of the same length to dst, which
@@ -167,28 +176,44 @@ func normalizeList(dst, x []float32, epsilon float64) (mean, factor float64) {
 
 func addLists(dst, a, b []float32) {
 	dst, b = dst[:len(a)], b[:len(a)]
-	for i, v := range a {
-		dst[i] = v + b[i]
+	n := wholeLanes(len(a))
+	if n > 0 {
+		addVector(&dst[0], &a[0], &b[0], n)
+	}
+	for i := n; i < len(a); i++ {
+		dst[i] = a[i] + b[i]
 	}
 }
 
 func subtractLists(dst, a, b []float32) {
 	dst, b = dst[:len(a)], b[:len(a)]
-	for i, v := range a {
-		dst[i] = v - b[i]
+	n := wholeLanes(len(a))
+	if n > 0 {
+		subtractVector(&dst[0], &a[0], &b[0], n)
+	}
+	for i := n; i < len(a); i++ {
+		dst[i] = a[i] - b[i]
 	}
 }
 
 func multiplyLists(dst, a, b []float32) {
 	dst, b = dst[:len(a)], b[:len(a)]
-	for i, v := range a {
-		dst[i] = v * b[i]
+	n := wholeLanes(len(a))
+	if n > 0 {
+		multiplyVector(&dst[0], &a[0], &b[0], n)
+	}
+	for i := n; i < len(a); i++ {
+		dst[i] = a[i] * b[i]
 	}
 }
 
 func divideLists(dst, a, b []float32) {
 	dst, b = dst[:len(a)], b[:len(a)]
-	for i, v := range a {
-		dst[i] = v / b[i]
+	n := wholeLanes(len(a))
+	if n > 0 {
+		divideVector(&dst[0], &a[0], &b[0], n)
+	}
+	for i := n; i < len(a); i++ {
+		dst[i] = a[i] / b[i]
 	}
 }

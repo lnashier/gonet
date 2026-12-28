@@ -436,9 +436,16 @@ func (l layout) copy(dst, x []float32) {
 		dst := dst[(row+l.before[0])*l.line:][:l.line]
 		src := x[row*width:][:width]
 		if step == 1 {
-			clear(dst[:before])
+			// Usually only one or two points, for which clear is slower. The
+			// slack can have any values.
+			for i := range dst[:before] {
+				dst[i] = 0
+			}
 			copy(dst[before:], src)
-			clear(dst[before+width:])
+			after := dst[before+width:][:l.after[1]]
+			for i := range after {
+				after[i] = 0
+			}
 			continue
 		}
 		clear(dst)
@@ -525,6 +532,9 @@ func (c *convolving) eachChannel(weights []float32) {
 				// checks of their own, which matters for small images.
 				fits := (len(dst)-size)/width + 1
 				_ = (*copied)[(fits-1)*c.step[0]*l.line+reach:][:size]
+				for ; row+4 <= fits; row += 4 {
+					sumRowsVector(&dst[row*width], &(*copied)[row*c.step[0]*l.line], size, width, c.step[0]*l.line, &l.offsets[0], &filter[0], count, offset)
+				}
 				for ; row < fits; row++ {
 					sumProductsVector(&dst[row*width], &(*copied)[row*c.step[0]*l.line], size, &l.offsets[0], &filter[0], count, offset)
 				}

@@ -121,8 +121,9 @@ We suggest starting with this in an example, and moving it into the SDK once we 
 
   All changes together save about a fifth of the time on the M1 Max: 7 ms instead of 9. On a Neoverse N2, MobileNetV4 now
   takes 0.97 times the time of `onnxruntime` on one core, before 1.17.
-- **What is still slow on x86-64:** filters that see one channel each gain nothing from AVX-512, and lose up to 12% for small
-  images. For filters of 3 x 3 points that move two points at a time, preparing the points takes much of the time.
+- **After that,** filters that see one channel each still gained nothing from AVX-512. Now they compute four rows at once, so
+  that each weight is read once for all four. These layers take 8 to 23% less time on an M1 Max. The times on servers are
+  from before this change.
 
 **Models that find objects,** compared later in the same way, with a photo of two people. Times are in milliseconds:
 

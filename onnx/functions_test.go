@@ -101,9 +101,62 @@ func TestSoftmaxList(t *testing.T) {
 	}
 }
 
+// TestLists compares the functions for lists with simple loops, for all lengths
+// around the number of values that the assembly versions take, and in place.
+func TestLists(t *testing.T) {
+	rng := rand.New(rand.NewPCG(1, 34))
+	for n := range 70 {
+		a, b := randomFloats(rng, n), randomFloats(rng, n)
+		for name, c := range map[string]struct {
+			list func(dst, a, b []float32)
+			one  func(a, b float32) float32
+		}{
+			"add":      {addLists, func(a, b float32) float32 { return a + b }},
+			"subtract": {subtractLists, func(a, b float32) float32 { return a - b }},
+			"multiply": {multiplyLists, func(a, b float32) float32 { return a * b }},
+			"divide":   {divideLists, func(a, b float32) float32 { return a / b }},
+			"scale":    {func(dst, a, _ []float32) { scaleList(dst, a, 0.3, 1.7) }, func(a, _ float32) float32 { a -= 0.3; return a * 1.7 }},
+		} {
+			got := append(make([]float32, n), 7)
+			c.list(got, a, b)
+			inA, inB := slices.Clone(a), slices.Clone(b)
+			c.list(inA, inA, b)
+			c.list(inB, a, inB)
+			for i := range a {
+				if want := c.one(a[i], b[i]); got[i] != want || inA[i] != want || inB[i] != want {
+					t.Fatalf("%s, %d values, value %d: got %v, %v and %v, want %v", name, n, i, got[i], inA[i], inB[i], want)
+				}
+			}
+			if got[n] != 7 {
+				t.Fatalf("%s, %d values: wrote too many", name, n)
+			}
+		}
+		if n == 0 {
+			continue
+		}
+		if got := largestOf(a); got != slices.Max(a) {
+			t.Fatalf("largest of %d values: got %v, want %v", n, got, slices.Max(a))
+		}
+		for i, v := range a {
+			a[i] = 100
+			if got := largestOf(a); got != 100 {
+				t.Fatalf("largest of %d values at %d: got %v", n, i, got)
+			}
+			a[i] = float32(math.NaN())
+			if got := largestOf(a); got == got {
+				t.Fatalf("%d values with NaN at %d: got %v", n, i, got)
+			}
+			a[i] = v
+		}
+	}
+	if got := largestOf(slices.Repeat([]float32{float32(math.Inf(-1))}, 40)); !math.IsInf(float64(got), -1) {
+		t.Errorf("largest of -infinity: got %v", got)
+	}
+}
+
 func TestNormalizeList(t *testing.T) {
 	rng := rand.New(rand.NewPCG(1, 7))
-	for n := 1; n < 40; n++ {
+	for n := 1; n < 100; n++ {
 		x := randomFloats(rng, n)
 		mean, variance := 0.0, 0.0
 		for _, v := range x {

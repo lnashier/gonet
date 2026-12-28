@@ -11,6 +11,7 @@ This file lists the changes that matter to users of gonet. Until v1.0, a new min
 - Package `onnx` runs 8-bit models. They need about a quarter of the memory. On ARM64 processors that can multiply bytes
   directly, all-MiniLM-L6-v2 takes less than half the time of the normal model. On x86-64, 8-bit models are not faster.
 - Package `onnx` uses AVX-512 on x86-64 processors that have it.
+- Package `onnx` normalizes and adds with vector instructions. all-MiniLM-L6-v2 takes about 13% less time on eight cores.
 - Package `onnx` runs small image models faster: MobileNetV4 takes 7 ms instead of 9 on one core of an Apple M1 Max.
 - Package `onnx` runs YOLOv4, with the operators `LeakyRelu`, `Exp`, `Log` and `Mish`.
 

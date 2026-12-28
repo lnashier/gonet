@@ -77,14 +77,14 @@ func multiplyMatrices(a, b *Tensor, run func(p *multiplication)) (*Tensor, error
 // The same operations in the same order give each value of the result, however
 // the work is divided. So it does not depend on the number of cores.
 const (
-	// blockDepth is how many steps to do for all tiles before going on. A strip
-	// of b with this depth fits into the first cache.
-	blockDepth = 256
 	// blockRows is how many rows of a to combine with each strip of b. With
 	// blockDepth, they fit into the second cache.
 	blockRows = 240
+	// maxBlockDepth is the largest blockDepth: how many steps to do for all tiles
+	// before going on. With it, a strip of b fits into the first cache.
+	maxBlockDepth = 256
 	// maxDepth limits the memory for strips, together with maxStrips.
-	maxDepth = 16 * blockDepth
+	maxDepth = 16 * maxBlockDepth
 
 	// smallWork is the work, in multiplications, up to which a plain loop is
 	// faster than strips.
@@ -101,7 +101,7 @@ var maxStrips = 1 << 24
 // of a and b.
 var rowOffsets, columnOffsets = lineOffsets(tileRows), lineOffsets(tileColumns)
 
-func lineOffsets(width int) (offsets [blockDepth]int) {
+func lineOffsets(width int) (offsets [maxBlockDepth]int) {
 	for i := range offsets {
 		offsets[i] = i * width
 	}
@@ -292,7 +292,7 @@ func addTile(dst []float32, stride int, a, b []float32, depth, rows, columns int
 
 func addRows(dst []float32, stride int, a, b []float32, depth, rows, columns int) {
 	for r := range rows {
-		var factors [blockDepth]float32
+		var factors [maxBlockDepth]float32
 		for k := range depth {
 			factors[k] = a[k*tileRows+r]
 		}
@@ -307,7 +307,7 @@ func addRows(dst []float32, stride int, a, b []float32, depth, rows, columns int
 
 func addColumns(dst []float32, stride int, a, b []float32, depth, rows, columns int) {
 	for c := range columns {
-		var factors [blockDepth]float32
+		var factors [maxBlockDepth]float32
 		for k := range depth {
 			factors[k] = b[k*tileColumns+c]
 		}
@@ -323,8 +323,8 @@ func addColumns(dst []float32, stride int, a, b []float32, depth, rows, columns 
 // dst, which can be shorter than a line.
 func addLines(dst, strip, factors []float32) {
 	width := len(strip) / len(factors)
-	for start := 0; start < len(factors); start += blockDepth {
-		depth := min(blockDepth, len(factors)-start)
+	for start := 0; start < len(factors); start += maxBlockDepth {
+		depth := min(maxBlockDepth, len(factors)-start)
 		var sums [maxTileColumns + imageLanes]float32
 		sumLines(&sums, strip[start*width:][:depth*width], factors[start:][:depth])
 		for i, v := range sums[:len(dst)] {

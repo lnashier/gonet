@@ -153,3 +153,90 @@ loop:
 	SUBS   $8, R3
 	BNE    loop
 	RET
+
+// func sumRowsVector(dst, x *float32, n, width, step int, offsets *int, weights *float32, count int, start float32)
+TEXT ·sumRowsVector(SB), NOSPLIT, $0-68
+	MOVD  dst+0(FP), R0
+	MOVD  x+8(FP), R1
+	MOVD  n+16(FP), R2
+	MOVD  width+24(FP), R10
+	MOVD  step+32(FP), R11
+	MOVD  offsets+40(FP), R3
+	MOVD  weights+48(FP), R4
+	MOVD  count+56(FP), R5
+	FMOVS start+64(FP), F17
+	VDUP  V17.S[0], V17.S4
+	LSL   $2, R10
+	LSL   $2, R11
+
+	// From the last 16 columns to the first, so that values after the end of a
+	// row are replaced by those of the next one.
+	SUB $16, R2, R9
+	ADD R9<<2, R0
+	ADD R9<<2, R1
+
+loop:
+	// V0 to V15 are the sums, four for each row.
+	VORR V17.B16, V17.B16, V0.B16
+	VORR V17.B16, V17.B16, V1.B16
+	VORR V17.B16, V17.B16, V2.B16
+	VORR V17.B16, V17.B16, V3.B16
+	VORR V17.B16, V17.B16, V4.B16
+	VORR V17.B16, V17.B16, V5.B16
+	VORR V17.B16, V17.B16, V6.B16
+	VORR V17.B16, V17.B16, V7.B16
+	VORR V17.B16, V17.B16, V8.B16
+	VORR V17.B16, V17.B16, V9.B16
+	VORR V17.B16, V17.B16, V10.B16
+	VORR V17.B16, V17.B16, V11.B16
+	VORR V17.B16, V17.B16, V12.B16
+	VORR V17.B16, V17.B16, V13.B16
+	VORR V17.B16, V17.B16, V14.B16
+	VORR V17.B16, V17.B16, V15.B16
+	MOVD R3, R6
+	MOVD R4, R7
+	MOVD R5, R8
+
+point:
+	MOVD.P  8(R6), R9
+	ADD     R9<<2, R1, R9
+	VLD1R.P 4(R7), [V16.S4]
+	VLD1    (R9), [V20.S4, V21.S4, V22.S4, V23.S4]
+	ADD     R11, R9
+	WORD    $0x4E30CE80 // FMLA V0.4S, V20.4S, V16.4S
+	WORD    $0x4E30CEA1 // FMLA V1.4S, V21.4S, V16.4S
+	WORD    $0x4E30CEC2 // FMLA V2.4S, V22.4S, V16.4S
+	WORD    $0x4E30CEE3 // FMLA V3.4S, V23.4S, V16.4S
+	VLD1    (R9), [V20.S4, V21.S4, V22.S4, V23.S4]
+	ADD     R11, R9
+	WORD    $0x4E30CE84 // FMLA V4.4S, V20.4S, V16.4S
+	WORD    $0x4E30CEA5 // FMLA V5.4S, V21.4S, V16.4S
+	WORD    $0x4E30CEC6 // FMLA V6.4S, V22.4S, V16.4S
+	WORD    $0x4E30CEE7 // FMLA V7.4S, V23.4S, V16.4S
+	VLD1    (R9), [V20.S4, V21.S4, V22.S4, V23.S4]
+	ADD     R11, R9
+	WORD    $0x4E30CE88 // FMLA V8.4S, V20.4S, V16.4S
+	WORD    $0x4E30CEA9 // FMLA V9.4S, V21.4S, V16.4S
+	WORD    $0x4E30CECA // FMLA V10.4S, V22.4S, V16.4S
+	WORD    $0x4E30CEEB // FMLA V11.4S, V23.4S, V16.4S
+	VLD1    (R9), [V20.S4, V21.S4, V22.S4, V23.S4]
+	WORD    $0x4E30CE8C // FMLA V12.4S, V20.4S, V16.4S
+	WORD    $0x4E30CEAD // FMLA V13.4S, V21.4S, V16.4S
+	WORD    $0x4E30CECE // FMLA V14.4S, V22.4S, V16.4S
+	WORD    $0x4E30CEEF // FMLA V15.4S, V23.4S, V16.4S
+	SUBS    $1, R8
+	BNE     point
+
+	MOVD R0, R9
+	VST1 [V0.S4, V1.S4, V2.S4, V3.S4], (R9)
+	ADD  R10, R9
+	VST1 [V4.S4, V5.S4, V6.S4, V7.S4], (R9)
+	ADD  R10, R9
+	VST1 [V8.S4, V9.S4, V10.S4, V11.S4], (R9)
+	ADD  R10, R9
+	VST1 [V12.S4, V13.S4, V14.S4, V15.S4], (R9)
+	SUB  $64, R0
+	SUB  $64, R1
+	SUBS $16, R2
+	BNE  loop
+	RET

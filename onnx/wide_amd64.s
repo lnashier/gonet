@@ -455,3 +455,92 @@ lastDone:
 end:
 	VZEROUPPER
 	RET
+
+// func sumRowsWide(dst, x *float32, n, width, step int, offsets *int, weights *float32, count int, start float32)
+TEXT ·sumRowsWide(SB), NOSPLIT, $0-68
+	MOVQ dst+0(FP), DI
+	MOVQ x+8(FP), SI
+	MOVQ n+16(FP), CX
+	MOVQ width+24(FP), R10
+	MOVQ step+32(FP), R11
+	MOVQ offsets+40(FP), BX
+	MOVQ weights+48(FP), DX
+	MOVQ count+56(FP), R8
+	SHLQ $2, R10
+	SHLQ $2, R11
+	LEAQ (R11)(R11*2), R12
+
+	// From the last 16 columns to the first, so that values after the end of a
+	// row are replaced by those of the next one.
+	LEAQ -64(DI)(CX*4), DI
+	LEAQ -64(SI)(CX*4), SI
+	VBROADCASTSS start+64(FP), Z15
+
+loop:
+	// Two groups of sums, which the processor can add independently: Z0 to Z3 and
+	// Z4 to Z7, one for each row.
+	VMOVAPS Z15, Z0
+	VMOVAPS Z15, Z1
+	VMOVAPS Z15, Z2
+	VMOVAPS Z15, Z3
+	VPXORD Z4, Z4, Z4
+	VPXORD Z5, Z5, Z5
+	VPXORD Z6, Z6, Z6
+	VPXORD Z7, Z7, Z7
+	XORQ AX, AX
+	CMPQ R8, $2
+	JLT  rest
+
+two:
+	MOVQ (BX)(AX*8), R9
+	LEAQ (SI)(R9*4), R9
+	VBROADCASTSS (DX)(AX*4), Z8
+	VFMADD231PS (R9), Z8, Z0
+	VFMADD231PS (R9)(R11*1), Z8, Z1
+	VFMADD231PS (R9)(R11*2), Z8, Z2
+	VFMADD231PS (R9)(R12*1), Z8, Z3
+	MOVQ 8(BX)(AX*8), R9
+	LEAQ (SI)(R9*4), R9
+	VBROADCASTSS 4(DX)(AX*4), Z8
+	VFMADD231PS (R9), Z8, Z4
+	VFMADD231PS (R9)(R11*1), Z8, Z5
+	VFMADD231PS (R9)(R11*2), Z8, Z6
+	VFMADD231PS (R9)(R12*1), Z8, Z7
+	ADDQ $2, AX
+	LEAQ 2(AX), R9
+	CMPQ R9, R8
+	JLE  two
+
+	VADDPS Z4, Z0, Z0
+	VADDPS Z5, Z1, Z1
+	VADDPS Z6, Z2, Z2
+	VADDPS Z7, Z3, Z3
+
+rest:
+	CMPQ AX, R8
+	JGE  done
+	MOVQ (BX)(AX*8), R9
+	LEAQ (SI)(R9*4), R9
+	VBROADCASTSS (DX)(AX*4), Z8
+	VFMADD231PS (R9), Z8, Z0
+	VFMADD231PS (R9)(R11*1), Z8, Z1
+	VFMADD231PS (R9)(R11*2), Z8, Z2
+	VFMADD231PS (R9)(R12*1), Z8, Z3
+	INCQ AX
+	JMP  rest
+
+done:
+	MOVQ DI, R9
+	VMOVUPS Z0, (R9)
+	ADDQ R10, R9
+	VMOVUPS Z1, (R9)
+	ADDQ R10, R9
+	VMOVUPS Z2, (R9)
+	ADDQ R10, R9
+	VMOVUPS Z3, (R9)
+	SUBQ $64, DI
+	SUBQ $64, SI
+	SUBQ $16, CX
+	JNZ  loop
+	VZEROUPPER
+	RET
