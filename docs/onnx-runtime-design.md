@@ -113,8 +113,10 @@ Each step is a separate change with its own tests.
 2. **Done:** tensors, the graph runner, and 30 operators in ordinary Go. They pass 172 test cases of the ONNX project, and
    all-MiniLM-L6-v2 gives the same results as `onnxruntime` within 0.00004. A text of 256 word parts takes 1.2 s. The other
    three models are not tested yet.
-3. Matrix loops in assembly, prepared weights and several cores.
-4. Simplification, and vector versions of the smaller operations.
+3. **Done:** matrix loops in assembly, prepared weights and several cores. With all-MiniLM-L6-v2 on an Apple M1 Max, a text
+   of 128 word parts takes 96 ms on one core and 35 ms on eight. A text of 256 takes 225 ms and 61 ms. Matrices are now
+   only about a quarter of the time on one core; the smaller operations are the rest.
+4. Simplification, vector versions of the smaller operations, and reusing memory between them.
 5. Comparison with `onnxruntime`, an example that searches texts, and documentation.
 
 ## Decisions

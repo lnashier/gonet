@@ -66,10 +66,20 @@ func (f *file) constant(name string, data []byte, kind uint64, dims ...uint64) *
 	return f
 }
 
+// step adds a node. A setting with an integer follows the operator's name, as in
+// "y = Gemm:transB=1(a, b)".
 func (f *file) step(line string) *file {
 	outputs, call, _ := strings.Cut(line, " = ")
 	operator, inputs, _ := strings.Cut(strings.TrimSuffix(call, ")"), "(")
+	operator, setting, _ := strings.Cut(operator, ":")
 	var n onnxfile.Message
+	if name, number, ok := strings.Cut(setting, "="); ok {
+		var a onnxfile.Message
+		a.Text(1, name)
+		a.Integer(3, uint64(number[0]-'0'))
+		a.Integer(20, 2)
+		n.Bytes(5, a)
+	}
 	for _, name := range strings.Split(inputs, ", ") {
 		n.Text(1, name)
 	}

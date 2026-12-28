@@ -7,7 +7,15 @@ import (
 	"slices"
 
 	"github.com/lnashier/gonet"
+	"github.com/lnashier/gonet/internal/cpu"
 	"github.com/lnashier/gonet/internal/onnxfile"
+)
+
+// The least number of values that are worth another core: for simple operations
+// such as adding, and for functions such as the exponential.
+const (
+	minSimple   = 1 << 14
+	minFunction = 1 << 11
 )
 
 // operators has a function for each ONNX operator that this package supports. It
@@ -17,10 +25,10 @@ var operators map[string]func(n *onnxfile.Node, opset int) (operator, error)
 
 func init() {
 	operators = map[string]func(*onnxfile.Node, int) (operator, error){
-		"Add":                arithmetic(func(a, b float32) float32 { return a + b }, func(a, b int64) (int64, error) { return a + b, nil }),
-		"Sub":                arithmetic(func(a, b float32) float32 { return a - b }, func(a, b int64) (int64, error) { return a - b, nil }),
-		"Mul":                arithmetic(func(a, b float32) float32 { return a * b }, func(a, b int64) (int64, error) { return a * b, nil }),
-		"Div":                arithmetic(func(a, b float32) float32 { return a / b }, divideInts),
+		"Add":                arithmetic(func(a, b float32) float32 { return a + b }, func(a, b int64) int64 { return a + b }),
+		"Sub":                arithmetic(func(a, b float32) float32 { return a - b }, func(a, b int64) int64 { return a - b }),
+		"Mul":                arithmetic(func(a, b float32) float32 { return a * b }, func(a, b int64) int64 { return a * b }),
+		"Div":                arithmetic(func(a, b float32) float32 { return a / b }, nil),
 		"Pow":                simple(2, 2, power),
 		"Equal":              simple(2, 2, equal),
 		"Where":              simple(3, 3, where),
@@ -113,9 +121,12 @@ func each(f func(float64) float64) factory {
 			return nil, err
 		}
 		out := &Tensor{shape: x.shape, floats: make([]float32, len(x.floats))}
-		for i, v := range x.floats {
-			out.floats[i] = float32(f(float64(v)))
-		}
+		n := len(x.floats)
+		cpu.Parallel(cpu.Cores(n, n, minFunction), n, func(from, to int) {
+			for i, v := range x.floats[from:to] {
+				out.floats[from+i] = float32(f(float64(v)))
+			}
+		})
 		return out, nil
 	})
 }
@@ -131,8 +142,8 @@ func gelu(n *onnxfile.Node, opset int) (operator, error) {
 }
 
 // arithmetic returns the factory of an operator on two tensors of the same
-// kind.
-func arithmetic(floats func(a, b float32) float32, ints func(a, b int64) (int64, error)) factory {
+// kind. Without a function for integers, it divides them.
+func arithmetic(floats func(a, b float32) float32, ints func(a, b int64) int64) factory {
 	return simple(2, 2, func(in []*Tensor) (*Tensor, error) {
 		a, b := in[0], in[1]
 		if a.kind != b.kind || a.kind == boolKind {
@@ -150,23 +161,16 @@ func arithmetic(floats func(a, b float32) float32, ints func(a, b int64) (int64,
 			combine(p, out.floats, a.floats, b.floats, floats)
 			return out, nil
 		}
-		var failed error
-		combine(p, out.ints, a.ints, b.ints, func(x, y int64) int64 {
-			z, err := ints(x, y)
-			if err != nil {
-				failed = err
+		f := ints
+		if f == nil {
+			if len(out.ints) > 0 && slices.Contains(b.ints, 0) {
+				return nil, fmt.Errorf("%w: division by 0", gonet.ErrValue)
 			}
-			return z
-		})
-		return out, failed
+			f = func(a, b int64) int64 { return a / b }
+		}
+		combine(p, out.ints, a.ints, b.ints, f)
+		return out, nil
 	})
-}
-
-func divideInts(a, b int64) (int64, error) {
-	if b == 0 {
-		return 0, fmt.Errorf("%w: division by 0", gonet.ErrValue)
-	}
-	return a / b, nil
 }
 
 func power(in []*Tensor) (*Tensor, error) {
@@ -293,8 +297,11 @@ func softmax(n *onnxfile.Node, opset int) (operator, error) {
 		if len(x.floats) == 0 {
 			return out, nil
 		}
-		for block := 0; block < len(x.floats); block += size * stride {
-			for first := block; first < block+stride; first++ {
+		// Every list starts at one of the first stride values of a block.
+		lists := len(x.floats) / size
+		cpu.Parallel(cpu.Cores(lists, len(x.floats), minFunction), lists, func(from, to int) {
+			for l := from; l < to; l++ {
+				first := l/stride*size*stride + l%stride
 				largest := float32(math.Inf(-1))
 				for i := range size {
 					largest = max(largest, x.floats[first+i*stride])
@@ -309,7 +316,7 @@ func softmax(n *onnxfile.Node, opset int) (operator, error) {
 					out.floats[first+i*stride] = float32(float64(out.floats[first+i*stride]) / sum)
 				}
 			}
-		}
+		})
 		return out, nil
 	}), nil
 }
@@ -411,22 +418,28 @@ func layerNormalization(n *onnxfile.Node, opset int) (operator, error) {
 			return nil, err
 		}
 		out := &Tensor{shape: x.shape, floats: make([]float32, len(x.floats))}
-		for start := 0; start < len(x.floats); start += size {
-			from, to := x.floats[start:start+size], out.floats[start:start+size]
-			mean, variance := 0.0, 0.0
-			for _, v := range from {
-				mean += float64(v)
-			}
-			mean /= float64(size)
-			for _, v := range from {
-				variance += (float64(v) - mean) * (float64(v) - mean)
-			}
-			factor := 1 / math.Sqrt(variance/float64(size)+epsilon)
-			for i, v := range from {
-				to[i] = float32((float64(v) - mean) * factor)
-			}
-			means.floats[start/size], factors.floats[start/size] = float32(mean), float32(factor)
+		n := len(means.floats)
+		if len(x.floats) == 0 {
+			n = 0
 		}
+		cpu.Parallel(cpu.Cores(n, len(x.floats), minSimple), n, func(first, last int) {
+			for i := first; i < last; i++ {
+				from, to := x.floats[i*size:][:size], out.floats[i*size:][:size]
+				mean, variance := 0.0, 0.0
+				for _, v := range from {
+					mean += float64(v)
+				}
+				mean /= float64(size)
+				for _, v := range from {
+					variance += (float64(v) - mean) * (float64(v) - mean)
+				}
+				factor := 1 / math.Sqrt(variance/float64(size)+epsilon)
+				for j, v := range from {
+					to[j] = float32((float64(v) - mean) * factor)
+				}
+				means.floats[i], factors.floats[i] = float32(mean), float32(factor)
+			}
+		})
 		if out, err = into(out, scale, func(a, b float32) float32 { return a * b }); err != nil {
 			return nil, err
 		}
@@ -518,7 +531,7 @@ func gemm(n *onnxfile.Node, opset int) (operator, error) {
 			order[last], order[last-1] = last-1, last
 			a = permute(a, order)
 		}
-		if transposeB {
+		if transposeB && b.prepared == nil { // the model did it already if so
 			b = permute(b, []int{1, 0})
 		}
 		out, err := matMul(a, b)

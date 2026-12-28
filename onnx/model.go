@@ -158,8 +158,58 @@ func newModel(data []byte) (*Model, error) {
 		m.outputs = append(m.outputs, newValue(out))
 		m.outputAt = append(m.outputAt, i)
 	}
+	m.prepareWeights(file.Nodes)
 	m.findLastUses()
 	return m, nil
+}
+
+// prepareWeights replaces the weight matrices of matrix multiplications by
+// prepared ones, and forgets those that nothing else needs.
+func (m *Model) prepareWeights(nodes []*onnxfile.Node) {
+	type weights struct {
+		value     int
+		transpose bool
+	}
+	prepared := map[weights]int{}
+	for i, n := range nodes {
+		s := &m.steps[i]
+		if n.Operator != "MatMul" && n.Operator != "Gemm" || len(s.inputs) < 2 {
+			continue
+		}
+		w := weights{s.inputs[1], n.Operator == "Gemm" && n.Int("transB", 0) != 0}
+		t := m.constants[w.value]
+		if t == nil {
+			continue
+		}
+		at, ok := prepared[w]
+		if !ok {
+			if w.transpose && len(t.shape) == 2 {
+				t = permute(t, []int{1, 0})
+			}
+			if t = prepare(t); t == nil {
+				continue
+			}
+			at = m.values
+			m.values++
+			m.constants[at], prepared[w] = t, at
+		}
+		s.inputs[1] = at
+	}
+
+	used := map[int]bool{}
+	for _, s := range m.steps {
+		for _, i := range s.inputs {
+			used[i] = true
+		}
+	}
+	for _, i := range m.outputAt {
+		used[i] = true
+	}
+	for i := range m.constants {
+		if !used[i] {
+			delete(m.constants, i)
+		}
+	}
 }
 
 // checkOperators returns an error that names every operator that is missing.

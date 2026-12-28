@@ -3,8 +3,10 @@ package onnx
 import (
 	"fmt"
 	"slices"
+	"sync"
 
 	"github.com/lnashier/gonet"
+	"github.com/lnashier/gonet/internal/cpu"
 )
 
 // matMul multiplies matrices as ONNX and NumPy do: the last two dimensions are
@@ -26,25 +28,28 @@ func matMul(a, b *Tensor) (*Tensor, error) {
 	if len(bs) == 1 {
 		bs = []int{bs[0], 1}
 	}
-	rows, inner := as[len(as)-2], as[len(as)-1]
-	columns := bs[len(bs)-1]
-	if bs[len(bs)-2] != inner {
+	p := multiplication{rows: as[len(as)-2], inner: as[len(as)-1], columns: bs[len(bs)-1], a: a.floats, b: b.floats, prepared: b.prepared}
+	if bs[len(bs)-2] != p.inner {
 		return nil, fmt.Errorf("%w: matrices of shape %v and %v", gonet.ErrShape, a.shape, b.shape)
 	}
 	batches, err := pair(as[:len(as)-2], bs[:len(bs)-2])
 	if err != nil {
 		return nil, err
 	}
-
-	out, err := newTensor(floatKind, append(slices.Clone(batches.shape), rows, columns))
+	out, err := newTensor(floatKind, append(slices.Clone(batches.shape), p.rows, p.columns))
 	if err != nil {
 		return nil, err
 	}
-	if len(out.floats) > 0 {
-		batches.each(func(o, i, j int) {
-			multiply(out.floats[o*rows*columns:][:rows*columns], a.floats[i*rows*inner:][:rows*inner],
-				b.floats[j*inner*columns:][:inner*columns], rows, inner, columns)
-		})
+	p.dst = out.floats
+	if len(out.floats) > 0 && p.inner > 0 {
+		if len(bs) == 2 {
+			// All batches use the same b, so they are one matrix with many rows.
+			p.rows = len(out.floats) / p.columns
+			p.batches = []batch{{}}
+		} else {
+			batches.each(func(o, i, j int) { p.batches = append(p.batches, batch{o, i, j}) })
+		}
+		p.run()
 	}
 	if len(a.shape) == 1 {
 		out.shape = slices.Delete(out.shape, len(out.shape)-2, len(out.shape)-1)
@@ -55,16 +60,233 @@ func matMul(a, b *Tensor) (*Tensor, error) {
 	return out, nil
 }
 
-// multiply adds the product of a, with rows x inner values, and b, with inner x
-// columns values, to dst.
-func multiply(dst, a, b []float32, rows, inner, columns int) {
-	for i := range rows {
+// The product is computed in tiles of tileRows x tileColumns values. For that,
+// a is cut into strips of tileRows rows and b into strips of tileColumns
+// columns, and their values are put in the order in which a tile needs them.
+// Strips at the edges are filled up with zeros. A step of the depth is one
+// column of a and one row of b.
+//
+// The same operations in the same order give each value of the result, however
+// the work is divided. So it does not depend on the number of cores.
+const (
+	// blockDepth is how many steps to do for all tiles before going on. A strip
+	// of b with this depth fits into the first cache.
+	blockDepth = 256
+	// blockStrips is how many strips of a to combine with each strip of b. With
+	// blockDepth, they fit into the second cache.
+	blockStrips = 240 / tileRows
+	// maxDepth limits the memory for strips, together with maxStrips.
+	maxDepth = 16 * blockDepth
+
+	// smallWork is the work, in multiplications, up to which a plain loop is
+	// faster than strips.
+	smallWork = 1 << 8
+	// minWork is the least work that is worth another core.
+	minWork = 1 << 18
+)
+
+// maxStrips is how many values to have in strips at the same time, unless a
+// single batch needs more.
+var maxStrips = 1 << 24
+
+// strips holds a matrix, cut into strips. Each has depth steps.
+type strips struct {
+	values []float32
+	depth  int
+}
+
+// multiplication adds the products of matrices a, with rows x inner values, and
+// b, with inner x columns values, to dst.
+type multiplication struct {
+	rows, inner, columns int
+	dst, a, b            []float32
+	prepared             *strips // b, if it was cut before
+	batches              []batch
+}
+
+// batch says which matrices belong together, by their position in dst, a and b.
+type batch struct{ dst, a, b int }
+
+func (p *multiplication) run() {
+	work := p.rows * p.inner * p.columns
+	if p.prepared == nil && work <= smallWork {
+		n := len(p.batches)
+		cpu.Parallel(cpu.Cores(n, n*work, minWork), n, func(from, to int) {
+			for _, t := range p.batches[from:to] {
+				multiplyPlain(p.dst[t.dst*p.rows*p.columns:][:p.rows*p.columns], p.a[t.a*p.rows*p.inner:][:p.rows*p.inner],
+					p.b[t.b*p.inner*p.columns:][:p.inner*p.columns], p.columns)
+			}
+		})
+		return
+	}
+	// As many batches at once as fit into the memory for strips.
+	depth := min(p.inner, maxDepth)
+	size := depth * (roundUp(p.rows, tileRows) + roundUp(p.columns, tileColumns))
+	for batches := range slices.Chunk(p.batches, max(1, maxStrips/size)) {
+		for start := 0; start < p.inner; start += maxDepth {
+			p.multiply(batches, start, min(maxDepth, p.inner-start))
+		}
+	}
+}
+
+// multiply does the given steps for some batches.
+func (p *multiplication) multiply(batches []batch, start, depth int) {
+	stripsA, stripsB := roundUp(p.rows, tileRows)/tileRows, roundUp(p.columns, tileColumns)/tileColumns
+	sizeA, sizeB := depth*tileRows, depth*tileColumns
+	work := len(batches) * p.rows * depth * p.columns
+
+	// First cut the matrices. That is little work per value, but it waits for
+	// memory more.
+	allA := getBuffer(len(batches) * stripsA * sizeA)
+	defer buffers.Put(allA)
+	var allB *[]float32
+	n := len(batches) * stripsA
+	if p.prepared == nil {
+		allB = getBuffer(len(batches) * stripsB * sizeB)
+		defer buffers.Put(allB)
+		n += len(batches) * stripsB
+	}
+	cpu.Parallel(cpu.Cores(n, work, minWork), n, func(from, to int) {
+		for i := from; i < to; i++ {
+			if j := i - len(batches)*stripsA; j >= 0 {
+				b := p.b[batches[j/stripsB].b*p.inner*p.columns:][:p.inner*p.columns]
+				cutColumns((*allB)[j*sizeB:][:sizeB], b[start*p.columns:], p.columns, j%stripsB)
+			} else {
+				a := p.a[batches[i/stripsA].a*p.rows*p.inner:][:p.rows*p.inner]
+				cutRows((*allA)[i*sizeA:][:sizeA], a, p.inner, i%stripsA, start)
+			}
+		}
+	})
+
+	// Then share the tiles between cores: blocks of strips of a, times some
+	// strips of b.
+	blocks := (stripsA + blockStrips - 1) / blockStrips
+	cores := cpu.Cores(len(batches)*blocks*stripsB, work, minWork)
+	group := stripsB
+	if cores > 1 {
+		group = max(1, min(8, len(batches)*blocks*stripsB/(8*cores)))
+	}
+	groups := (stripsB + group - 1) / group
+	n = len(batches) * blocks * groups
+	cpu.Parallel(min(cores, n), n, func(from, to int) {
+		for i := from; i < to; i++ {
+			t, block, first := i/(blocks*groups), i/groups%blocks, i%groups*group
+			a := strips{(*allA)[t*stripsA*sizeA:][:stripsA*sizeA], depth}
+			var b strips
+			offset := 0
+			if p.prepared != nil {
+				b, offset = *p.prepared, start
+			} else {
+				b = strips{(*allB)[t*stripsB*sizeB:][:stripsB*sizeB], depth}
+			}
+			dst := p.dst[batches[t].dst*p.rows*p.columns:][:p.rows*p.columns]
+			p.tiles(dst, a, b, offset, block*blockStrips, min(stripsA, (block+1)*blockStrips), first, min(stripsB, first+group))
+		}
+	})
+}
+
+// tiles computes the tiles for some strips of a and b. The steps of b start at
+// offset.
+func (p *multiplication) tiles(dst []float32, a, b strips, offset, fromA, toA, fromB, toB int) {
+	for start := 0; start < a.depth; start += blockDepth {
+		depth := min(blockDepth, a.depth-start)
+		for j := fromB; j < toB; j++ {
+			stripB := b.values[(j*b.depth+offset+start)*tileColumns:][:depth*tileColumns]
+			columns := min(tileColumns, p.columns-j*tileColumns)
+			for i := fromA; i < toA; i++ {
+				stripA := a.values[(i*a.depth+start)*tileRows:][:depth*tileRows]
+				rows := min(tileRows, p.rows-i*tileRows)
+				to := dst[i*tileRows*p.columns+j*tileColumns:]
+				if rows == tileRows && columns == tileColumns {
+					multiplyTile(to, p.columns, stripA, stripB, depth)
+					continue
+				}
+				// At the edges, only a part of the tile belongs to the result.
+				var tile [tileRows * tileColumns]float32
+				multiplyTile(tile[:], tileColumns, stripA, stripB, depth)
+				for r := range rows {
+					row := to[r*p.columns:][:columns]
+					for c, v := range tile[r*tileColumns:][:columns] {
+						row[c] += v
+					}
+				}
+			}
+		}
+	}
+}
+
+// cutRows writes strip i of a matrix with inner columns to dst, from the given
+// step on.
+func cutRows(dst, a []float32, inner, i, start int) {
+	depth := len(dst) / tileRows
+	for r := range tileRows {
+		row := (i*tileRows + r) * inner
+		if row >= len(a) {
+			for k := range depth {
+				dst[k*tileRows+r] = 0
+			}
+			continue
+		}
+		for k, v := range a[row+start:][:depth] {
+			dst[k*tileRows+r] = v
+		}
+	}
+}
+
+// cutColumns writes strip i of a matrix with the given number of columns to dst.
+func cutColumns(dst, b []float32, columns, i int) {
+	first := i * tileColumns
+	size := min(tileColumns, columns-first)
+	for k := range len(dst) / tileColumns {
+		to := dst[k*tileColumns:][:tileColumns]
+		clear(to[copy(to, b[k*columns+first:][:size]):])
+	}
+}
+
+// prepare returns a matrix that is already cut into strips, for the right side
+// of matMul, or nil if that is not worth it. It does not have its values in the
+// usual order any more.
+func prepare(t *Tensor) *Tensor {
+	// Narrow matrices would need much more memory.
+	if t.kind != floatKind || len(t.shape) != 2 || t.shape[0] == 0 || t.shape[1] < tileColumns {
+		return nil
+	}
+	inner, columns := t.shape[0], t.shape[1]
+	n := roundUp(columns, tileColumns) / tileColumns
+	size := inner * tileColumns
+	s := &strips{make([]float32, n*size), inner}
+	cpu.Parallel(cpu.Cores(n, inner*columns, minWork), n, func(from, to int) {
+		for i := from; i < to; i++ {
+			cutColumns(s.values[i*size:][:size], t.floats, columns, i)
+		}
+	})
+	return &Tensor{shape: t.shape, prepared: s}
+}
+
+// multiplyPlain adds the product of small matrices to dst.
+func multiplyPlain(dst, a, b []float32, columns int) {
+	inner := len(b) / columns
+	for i := range len(dst) / columns {
 		to := dst[i*columns:][:columns]
 		for k, v := range a[i*inner:][:inner] {
-			from := b[k*columns:][:columns]
-			for j, w := range from {
+			for j, w := range b[k*columns:][:columns] {
 				to[j] += v * w
 			}
 		}
 	}
+}
+
+func roundUp(n, to int) int { return (n + to - 1) / to * to }
+
+// buffers keeps memory for strips.
+var buffers sync.Pool
+
+// getBuffer returns a buffer with any content.
+func getBuffer(n int) *[]float32 {
+	if b, ok := buffers.Get().(*[]float32); ok && cap(*b) >= n {
+		*b = (*b)[:n]
+		return b
+	}
+	b := make([]float32, n)
+	return &b
 }

@@ -20,6 +20,8 @@ type Tensor struct {
 	kind   kind
 	floats []float32
 	ints   []int64 // also for bools, as 0 and 1
+
+	prepared *strips // instead of floats, for a weight matrix; see prepare
 }
 
 type kind int

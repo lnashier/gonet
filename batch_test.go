@@ -7,6 +7,8 @@ import (
 	"slices"
 	"sync"
 	"testing"
+
+	"github.com/lnashier/gonet/internal/cpu"
 )
 
 func TestParallel(t *testing.T) {
@@ -14,7 +16,7 @@ func TestParallel(t *testing.T) {
 		for _, work := range []int{0, 2 * minWork, 100 * minWork} {
 			var mu sync.Mutex
 			calls := make([]int, n)
-			parallel(cores(n, work), n, func(from, to int) {
+			cpu.Parallel(cores(n, work), n, func(from, to int) {
 				mu.Lock()
 				defer mu.Unlock()
 				for i := from; i < to; i++ {

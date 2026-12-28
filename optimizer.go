@@ -3,6 +3,8 @@ package gonet
 import (
 	"fmt"
 	"math"
+
+	"github.com/lnashier/gonet/internal/cpu"
 )
 
 // Optimizer decides how training changes the weights. Use SGD or Adam; other
@@ -41,7 +43,7 @@ func (o SGD) start(params [][]float64) func([][]float64) {
 				if c := cores(len(p), len(p)); c == 1 {
 					addScaled(p, -o.LearningRate, grads[i])
 				} else {
-					parallel(c, len(p), func(from, to int) {
+					cpu.Parallel(c, len(p), func(from, to int) {
 						addScaled(p[from:to], -o.LearningRate, grads[i][from:to])
 					})
 				}
@@ -55,7 +57,7 @@ func (o SGD) start(params [][]float64) func([][]float64) {
 			if c := cores(len(p), 2*len(p)); c == 1 {
 				o.update(p, velocity[i], grads[i])
 			} else {
-				parallel(c, len(p), func(from, to int) {
+				cpu.Parallel(c, len(p), func(from, to int) {
 					o.update(p[from:to], velocity[i][from:to], grads[i][from:to])
 				})
 			}
@@ -135,7 +137,7 @@ func (o Adam) start(params [][]float64) func([][]float64) {
 			if c := cores(len(p), 8*len(p)); c == 1 {
 				o.update(p, mean[i], square[i], grads[i], meanFix, squareFix)
 			} else {
-				parallel(c, len(p), func(from, to int) {
+				cpu.Parallel(c, len(p), func(from, to int) {
 					o.update(p[from:to], mean[i][from:to], square[i][from:to], grads[i][from:to], meanFix, squareFix)
 				})
 			}

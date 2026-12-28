@@ -17,6 +17,8 @@ import (
 	"math"
 	"math/rand/v2"
 	"slices"
+
+	"github.com/lnashier/gonet/internal/cpu"
 )
 
 // maxParams limits the weights and biases of a network to 1 GB of memory.
@@ -211,7 +213,7 @@ func (nn *Network) PredictBatch(inputs [][]float64) ([][]float64, error) {
 	for _, l := range nn.layers {
 		weights += len(l.weights)
 	}
-	parallel(cores(len(inputs), len(inputs)*weights), len(inputs), func(from, to int) {
+	cpu.Parallel(cores(len(inputs), len(inputs)*weights), len(inputs), func(from, to int) {
 		for i := from; i < to; i++ {
 			outputs[i], errs[i] = nn.predict(inputs[i])
 		}

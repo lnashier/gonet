@@ -1,5 +1,7 @@
 package gonet
 
+import "github.com/lnashier/gonet/internal/cpu"
+
 // blockSize is the number of samples that a batch computes at a time. Larger
 // batches are split, which limits the memory they need.
 const blockSize = 256
@@ -169,14 +171,14 @@ func (b *batch) gradient(data Dataset, meanWeight float64, order []int, grads []
 		if c := cores(n, 2*n*b.params); c == 1 {
 			b.forwardBackward(0, n, data, block, scale)
 		} else {
-			parallel(c, n, func(from, to int) { b.forwardBackward(from, to, data, block, scale) })
+			cpu.Parallel(c, n, func(from, to int) { b.forwardBackward(from, to, data, block, scale) })
 		}
 		for i, l := range b.nn.layers {
 			nodes := len(l.biases)
 			if c := cores(nodes, n*len(l.weights)); c == 1 {
 				b.addGradient(i, 0, nodes, n, grads)
 			} else {
-				parallel(c, nodes, func(from, to int) { b.addGradient(i, from, to, n, grads) })
+				cpu.Parallel(c, nodes, func(from, to int) { b.addGradient(i, from, to, n, grads) })
 			}
 		}
 		total = b.addLosses(total, n)
@@ -205,7 +207,7 @@ func (b *batch) averageLoss(data Dataset) float64 {
 	total := 0.0
 	for first := 0; first < len(data.Inputs); first += len(b.samples) {
 		n := min(len(b.samples), len(data.Inputs)-first)
-		parallel(cores(n, n*b.params), n, func(from, to int) {
+		cpu.Parallel(cores(n, n*b.params), n, func(from, to int) {
 			for k := from; k < to; k++ {
 				b.forward(k, data.Inputs[first+k], data.Targets[first+k])
 				if len(data.Weights) > 0 {

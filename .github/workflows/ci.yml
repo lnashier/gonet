@@ -36,8 +36,8 @@ jobs:
         run: go test -tags purego ./...
       - name: Compare speed with and without assembly
         run: |
-          go test -run '^$' -bench . -benchtime 0.3s .
-          go test -run '^$' -bench . -benchtime 0.3s -tags purego .
+          go test -run '^$' -bench . -benchtime 0.3s . ./onnx
+          go test -run '^$' -bench . -benchtime 0.3s -tags purego . ./onnx
       - name: Vet examples
         working-directory: examples/feedforward
         run: go vet ./...

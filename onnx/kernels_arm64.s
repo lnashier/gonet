@@ -1,0 +1,93 @@
+//go:build !purego
+
+#include "textflag.h"
+
+// The Go assembler has no names for multiplying by one value of a register and
+// for adding registers of floating-point numbers. WORD gives their codes, and
+// the comments say what they do.
+
+// ADDROW adds the sums of a row, in three registers given by number, to dst and
+// moves on to the next row. The codes are FADD V0.4S, V0.4S, first.4S and so on.
+#define ADDROW(first, second, third) \
+	VLD1 (R0), [V0.S4, V1.S4, V2.S4] \
+	WORD $(0x4E20D400 | first<<16) \
+	WORD $(0x4E20D421 | second<<16) \
+	WORD $(0x4E20D442 | third<<16) \
+	VST1 [V0.S4, V1.S4, V2.S4], (R0) \
+	ADD  R1, R0
+
+// func multiplyTileVector(dst *float32, stride int, a, b *float32, depth int)
+TEXT ·multiplyTileVector(SB), NOSPLIT, $0-40
+	MOVD dst+0(FP), R0
+	MOVD stride+8(FP), R1
+	MOVD a+16(FP), R2
+	MOVD b+24(FP), R3
+	MOVD depth+32(FP), R4
+	LSL  $2, R1
+
+	// V8 to V31 are the sums, three for each of 8 rows.
+	VEOR V8.B16, V8.B16, V8.B16
+	VEOR V9.B16, V9.B16, V9.B16
+	VEOR V10.B16, V10.B16, V10.B16
+	VEOR V11.B16, V11.B16, V11.B16
+	VEOR V12.B16, V12.B16, V12.B16
+	VEOR V13.B16, V13.B16, V13.B16
+	VEOR V14.B16, V14.B16, V14.B16
+	VEOR V15.B16, V15.B16, V15.B16
+	VEOR V16.B16, V16.B16, V16.B16
+	VEOR V17.B16, V17.B16, V17.B16
+	VEOR V18.B16, V18.B16, V18.B16
+	VEOR V19.B16, V19.B16, V19.B16
+	VEOR V20.B16, V20.B16, V20.B16
+	VEOR V21.B16, V21.B16, V21.B16
+	VEOR V22.B16, V22.B16, V22.B16
+	VEOR V23.B16, V23.B16, V23.B16
+	VEOR V24.B16, V24.B16, V24.B16
+	VEOR V25.B16, V25.B16, V25.B16
+	VEOR V26.B16, V26.B16, V26.B16
+	VEOR V27.B16, V27.B16, V27.B16
+	VEOR V28.B16, V28.B16, V28.B16
+	VEOR V29.B16, V29.B16, V29.B16
+	VEOR V30.B16, V30.B16, V30.B16
+	VEOR V31.B16, V31.B16, V31.B16
+
+loop:
+	// V0 to V2 are 12 values of b, and V3 and V4 are 8 of a, one for each row.
+	VLD1.P 48(R3), [V0.S4, V1.S4, V2.S4]
+	VLD1.P 32(R2), [V3.S4, V4.S4]
+	WORD $0x4F831008 // FMLA V8.4S, V0.4S, V3.S[0]
+	WORD $0x4F831029 // FMLA V9.4S, V1.4S, V3.S[0]
+	WORD $0x4F83104A // FMLA V10.4S, V2.4S, V3.S[0]
+	WORD $0x4FA3100B // FMLA V11.4S, V0.4S, V3.S[1]
+	WORD $0x4FA3102C // FMLA V12.4S, V1.4S, V3.S[1]
+	WORD $0x4FA3104D // FMLA V13.4S, V2.4S, V3.S[1]
+	WORD $0x4F83180E // FMLA V14.4S, V0.4S, V3.S[2]
+	WORD $0x4F83182F // FMLA V15.4S, V1.4S, V3.S[2]
+	WORD $0x4F831850 // FMLA V16.4S, V2.4S, V3.S[2]
+	WORD $0x4FA31811 // FMLA V17.4S, V0.4S, V3.S[3]
+	WORD $0x4FA31832 // FMLA V18.4S, V1.4S, V3.S[3]
+	WORD $0x4FA31853 // FMLA V19.4S, V2.4S, V3.S[3]
+	WORD $0x4F841014 // FMLA V20.4S, V0.4S, V4.S[0]
+	WORD $0x4F841035 // FMLA V21.4S, V1.4S, V4.S[0]
+	WORD $0x4F841056 // FMLA V22.4S, V2.4S, V4.S[0]
+	WORD $0x4FA41017 // FMLA V23.4S, V0.4S, V4.S[1]
+	WORD $0x4FA41038 // FMLA V24.4S, V1.4S, V4.S[1]
+	WORD $0x4FA41059 // FMLA V25.4S, V2.4S, V4.S[1]
+	WORD $0x4F84181A // FMLA V26.4S, V0.4S, V4.S[2]
+	WORD $0x4F84183B // FMLA V27.4S, V1.4S, V4.S[2]
+	WORD $0x4F84185C // FMLA V28.4S, V2.4S, V4.S[2]
+	WORD $0x4FA4181D // FMLA V29.4S, V0.4S, V4.S[3]
+	WORD $0x4FA4183E // FMLA V30.4S, V1.4S, V4.S[3]
+	WORD $0x4FA4185F // FMLA V31.4S, V2.4S, V4.S[3]
+	SUBS $1, R4
+	BNE  loop
+
+	ADDROW(8, 9, 10)
+	ADDROW(11, 12, 13)
+	ADDROW(14, 15, 16)
+	ADDROW(17, 18, 19)
+	ADDROW(20, 21, 22)
+	ADDROW(23, 24, 25)
+	ADDROW(26, 27, 28)
+	ADDROW(29, 30, 31)
+	RET

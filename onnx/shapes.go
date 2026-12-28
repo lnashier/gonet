@@ -6,6 +6,7 @@ import (
 	"slices"
 
 	"github.com/lnashier/gonet"
+	"github.com/lnashier/gonet/internal/cpu"
 	"github.com/lnashier/gonet/internal/onnxfile"
 )
 
@@ -46,24 +47,29 @@ func pair(a, b []int) (pairing, error) {
 	return p, nil
 }
 
-// rows calls f for each row of the last dimension, with the positions of its
-// first value in the result and in both tensors.
-func (p pairing) rows(f func(out, a, b int)) {
+// count returns how many rows the last dimension has.
+func (p pairing) count() int {
 	if slices.Contains(p.shape, 0) {
-		return
+		return 0
 	}
+	return product(p.shape[:max(0, len(p.shape)-1)])
+}
+
+// rows calls f for some rows of the last dimension, with the positions of the
+// first value of each in the result and in both tensors.
+func (p pairing) rows(from, to int, f func(out, a, b int)) {
 	outer := max(0, len(p.shape)-1)
-	size := 1
-	if len(p.shape) > 0 {
-		size = p.shape[outer]
-	}
+	size, _, _ := p.last()
 	at := make([]int, outer)
-	out, a, b := 0, 0, 0
-	for {
-		f(out, a, b)
-		out += size
-		i := outer - 1
-		for ; i >= 0; i-- {
+	a, b := 0, 0
+	for i, rest := outer-1, from; i >= 0 && rest > 0; i-- {
+		at[i] = rest % p.shape[i]
+		rest /= p.shape[i]
+		a, b = a+at[i]*p.stepsA[i], b+at[i]*p.stepsB[i]
+	}
+	for row := from; row < to; row++ {
+		f(row*size, a, b)
+		for i := outer - 1; i >= 0; i-- {
 			at[i]++
 			a, b = a+p.stepsA[i], b+p.stepsB[i]
 			if at[i] < p.shape[i] {
@@ -72,16 +78,13 @@ func (p pairing) rows(f func(out, a, b int)) {
 			a, b = a-at[i]*p.stepsA[i], b-at[i]*p.stepsB[i]
 			at[i] = 0
 		}
-		if i < 0 {
-			return
-		}
 	}
 }
 
 // each calls f for each value, with its positions.
 func (p pairing) each(f func(out, a, b int)) {
 	size, stepA, stepB := p.last()
-	p.rows(func(out, a, b int) {
+	p.rows(0, p.count(), func(out, a, b int) {
 		for i := range size {
 			f(out+i, a+i*stepA, b+i*stepB)
 		}
@@ -97,13 +100,17 @@ func (p pairing) last() (size, stepA, stepB int) {
 	return p.shape[i], p.stepsA[i], p.stepsB[i]
 }
 
-// combine writes f of each pair of values to out.
+// combine writes f of each pair of values to out. It calls f from several cores
+// at once if there are many values.
 func combine[T, R any](p pairing, out []R, a, b []T, f func(a, b T) R) {
 	size, stepA, stepB := p.last()
-	p.rows(func(o, i, j int) {
-		for k := range out[o : o+size] {
-			out[o+k] = f(a[i+k*stepA], b[j+k*stepB])
-		}
+	n := p.count()
+	cpu.Parallel(cpu.Cores(n, len(out), minSimple), n, func(from, to int) {
+		p.rows(from, to, func(o, i, j int) {
+			for k := range out[o : o+size] {
+				out[o+k] = f(a[i+k*stepA], b[j+k*stepB])
+			}
+		})
 	})
 }
 
@@ -374,7 +381,7 @@ func permute(t *Tensor, order []int) *Tensor {
 	size, step, _ := p.last()
 	if t.kind == floatKind {
 		out.floats = make([]float32, len(t.floats))
-		p.rows(func(o, a, _ int) {
+		p.rows(0, p.count(), func(o, a, _ int) {
 			for i := range out.floats[o : o+size] {
 				out.floats[o+i] = t.floats[a+i*step]
 			}
