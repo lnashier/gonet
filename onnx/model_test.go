@@ -262,6 +262,8 @@ func FuzzRun(f *testing.F) {
 		step("y = Resize:mode=cubic;coordinate_transformation_mode=align_corners;exclude_outside=1(a, , , n)").step("z = Resize:nearest_mode=ceil(y, , s)").build("z"), int64(2), 3)
 	f.Add(newFile("x:float:0000").constant("w", make([]byte, 4*18*3), 1, 18, 1, 1, 3).constant("one", make([]byte, 4*18), 1, 18).
 		step("a = Conv:group=2;pads=1,1,1,1(x, w)").step("b = BatchNormalization(a, one, one, one, one)").step("y = Relu(b)").build("y"), int64(1), 2)
+	f.Add(newFile("x:float:00", "n:int:2", "axis:int:1").step("a, b = Split(x, n)").step("c = Tile(a, n)").step("d = CumSum:reverse=1(c, axis)").
+		step("e, y = Split:axis=1(d)").build("y", "b"), int64(1), 2)
 	maxValues = 1 << 12
 	f.Fuzz(func(t *testing.T, data []byte, number int64, size int) {
 		m, err := Load(bytes.NewReader(data))

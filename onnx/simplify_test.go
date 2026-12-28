@@ -144,6 +144,13 @@ func TestReuse(t *testing.T) {
 		pick := func() string { return names[max(rng.IntN(len(names)), rng.IntN(len(names)))] }
 		for i := range 25 {
 			name, a, b := fmt.Sprint("v", i), pick(), pick()
+			if rng.IntN(6) == 0 {
+				// Pieces that share their memory, of which one changes.
+				f.step(name + "p, " + name + "q = Split(" + a + ")").step(name + "r = Tanh(" + name + "p)").
+					step(name + " = Concat:axis=0(" + name + "q, " + name + "r)")
+				names = append(names, name) // the pieces have another shape
+				continue
+			}
 			f.step(name + " = " + []string{
 				"Add(" + a + ", " + b + ")", "Sub(" + a + ", " + b + ")", "Mul(" + a + ", s)", "Sub(s, " + a + ")",
 				"Softmax(" + a + ")", "Tanh(" + a + ")", "Gelu(" + a + ")", "Transpose(" + a + ")", "Reshape(" + a + ", shape)",
