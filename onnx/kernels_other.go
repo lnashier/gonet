@@ -17,3 +17,5 @@ func geluVector(dst, src *float32, n int) { panic("not available") }
 func sumProductsVector(*float32, *float32, int, *int, *float32, int) { panic("not available") }
 
 func limitVector(dst, x *float32, n int, low, high float32) { panic("not available") }
+
+func sigmoidVector(dst, src *float32, n int) { panic("not available") }

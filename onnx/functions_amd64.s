@@ -106,3 +106,32 @@ loop:
 	JNZ  loop
 	VZEROUPPER
 	RET
+
+// func sigmoidVector(dst, src *float32, n int)
+TEXT ·sigmoidVector(SB), NOSPLIT, $0-24
+	MOVQ dst+0(FP), DI
+	MOVQ src+8(FP), SI
+	MOVQ n+16(FP), CX
+	CONSTANTS
+	VBROADCASTSS 36(R8), Y10
+	VPCMPEQD Y8, Y8, Y8
+	VPSLLD   $31, Y8, Y8 // only the sign
+
+loop:
+	// Y6 is x, and Y0 is e^-|x|.
+	VMOVUPS (SI), Y6
+	VORPS   Y8, Y6, Y0
+	VMAXPS  Y0, Y10, Y0 // keeps Y0 if it is not a number
+	EXP
+
+	// 1 / (1+Y0), or Y0 / (1+Y0) if x is negative.
+	VADDPS    Y11, Y0, Y1
+	VBLENDVPS Y6, Y0, Y11, Y5
+	VDIVPS    Y1, Y5, Y0
+	VMOVUPS   Y0, (DI)
+	ADDQ $32, SI
+	ADDQ $32, DI
+	SUBQ $8, CX
+	JNZ  loop
+	VZEROUPPER
+	RET

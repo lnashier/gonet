@@ -53,6 +53,17 @@ func geluList(dst, src []float32) {
 	}
 }
 
+// sigmoidList writes 1 / (1 + e^-x) for each value to dst.
+func sigmoidList(dst, src []float32) {
+	if useVectors {
+		padded(dst, src, sigmoidVector)
+		return
+	}
+	for i, v := range src {
+		dst[i] = float32(1 / (1 + math.Exp(-float64(v))))
+	}
+}
+
 // softmaxList writes the softmax of a list to dst.
 func softmaxList(dst, src []float32) {
 	largest := largestOf(src)

@@ -41,6 +41,29 @@ func TestGeluList(t *testing.T) {
 	}
 }
 
+func TestSigmoidList(t *testing.T) {
+	var x []float32
+	for v := -100.0; v <= 100; v += 0.003 {
+		x = append(x, float32(v))
+	}
+	inf := float32(math.Inf(1))
+	x = append(x, 0, float32(math.Copysign(0, -1)), 1e-30, -1e-30, math.MaxFloat32, -math.MaxFloat32, inf, -inf, float32(math.NaN()))
+	got := make([]float32, len(x))
+	sigmoidList(got, x)
+	for i, v := range x {
+		want := 1 / (1 + math.Exp(-float64(v)))
+		if math.IsNaN(want) != (got[i] != got[i]) || math.Abs(float64(got[i])-want) > 1.5e-7 {
+			t.Fatalf("sigmoid of %v = %v, want %v", v, got[i], want)
+		}
+	}
+	for n := range 20 {
+		part := make([]float32, n)
+		if sigmoidList(part, x[33000:33000+n]); !sameBits(part, got[33000:33000+n]) {
+			t.Fatalf("different results for a list of %d values", n)
+		}
+	}
+}
+
 func TestSoftmaxList(t *testing.T) {
 	rng := rand.New(rand.NewPCG(1, 6))
 	for n := 1; n < 300; n += 1 + n/20 {
@@ -104,6 +127,7 @@ func BenchmarkFunctions(b *testing.B) {
 	y := make([]float32, len(x))
 	for name, f := range map[string]func(){
 		"gelu":      func() { geluList(y, x) },
+		"sigmoid":   func() { sigmoidList(y, x) },
 		"softmax":   func() { softmaxList(y, x) },
 		"normalize": func() { normalizeList(y, x, 1e-5) },
 		"add":       func() { addLists(y, y, x) },

@@ -375,8 +375,10 @@ take 1.1 to 2.8 times as long; see [the comparison](examples/photos/README.md#re
 
 - **Photos to numbers:** models take the colors as numbers, prepared as in training. The
   [photo example](examples/photos/README.md) reads files and does this for MobileNetV4. You can copy it.
-- **Other models** work if they use only the operators that the package has. YOLOv8 and DETR do, but we have not tested
-  them with real files. 3D images are not supported.
+- **Finding objects:** we also tested DETR and YOLOv8. The results match, and they take about 1.2 times as long on one core,
+  and up to 1.4 times on eight.
+- **Other models** work if they use only the operators that the package has. `LoadFile` names those that are missing. 3D
+  images are not supported.
 
 ## Run in production
 

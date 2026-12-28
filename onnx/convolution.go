@@ -252,8 +252,30 @@ func (c *convolving) cutPoints(dst, x []float32, from, count, start int) {
 		parts[n] = p
 	}
 
-	points := c.image[0] * c.image[1]
-	channel, i, j := start/(c.size[0]*c.size[1]), start/c.size[1]%c.size[0], start%c.size[1]
+	// Most strips are in one row, with all points inside the image and next to
+	// each other. Then their position is the same in every channel.
+	points, window := c.image[0]*c.image[1], c.size[0]*c.size[1]
+	var known [64]int
+	simple := n == 1 && count == tileColumns && c.step[1] == 1 && window <= len(known)
+	for k := 0; simple && k < window; k++ {
+		row := parts[0].row*c.step[0] + k/c.size[1]*c.spread[0] - c.before[0]
+		column := parts[0].column + k%c.size[1]*c.spread[1] - c.before[1]
+		known[k] = row*c.image[1] + column
+		simple = row >= 0 && row < c.image[0] && column >= 0 && column+tileColumns <= c.image[1]
+	}
+	if simple {
+		plane, k := x[start/window*points:], start%window
+		for ; len(dst) >= tileColumns; dst = dst[tileColumns:] {
+			*(*[tileColumns]float32)(dst) = [tileColumns]float32(plane[known[k]:])
+			if k++; k == window {
+				k = 0
+				plane = plane[min(points, len(plane)):]
+			}
+		}
+		return
+	}
+
+	channel, i, j := start/window, start/c.size[1]%c.size[0], start%c.size[1]
 	for ; len(dst) > 0; dst = dst[tileColumns:] {
 		to := (*[tileColumns]float32)(dst)
 		plane := x[channel*points:][:points]

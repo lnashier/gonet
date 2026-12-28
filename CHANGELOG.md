@@ -13,8 +13,8 @@ This file lists the changes that matter to users of gonet. Until v1.0, a new min
 - `Network.WithOutput` adds the last activation that many PyTorch models leave out.
 - Package `onnx` runs language models of BERT size from ONNX files. We tested four models: the results match `onnxruntime`,
   and one core of an Apple M1 Max needs about the same time. Eight cores need about twice the time.
-- Package `onnx` also runs image models. We tested six: the results match `onnxruntime`, and one core needs about the same
-  time.
+- Package `onnx` also runs image models. We tested eight, among them ResNet-50, ViT, DETR and YOLOv8: the results match
+  `onnxruntime`, and one core needs up to 1.3 times the time.
 - Package `wordpiece` turns text into the numbers that BERT and similar models take, in all languages.
 - Examples that search texts by meaning and recognize photos.
 - `ErrUnsupported`, for ONNX models that gonet cannot represent.

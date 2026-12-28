@@ -38,7 +38,7 @@ func init() {
 		"Tanh":               each(math.Tanh),
 		"Sin":                each(math.Sin),
 		"Cos":                each(math.Cos),
-		"Sigmoid":            each(func(x float64) float64 { return 1 / (1 + math.Exp(-x)) }),
+		"Sigmoid":            lists(sigmoidList),
 		"Relu":               simple(1, 1, relu),
 		"Gelu":               gelu,
 		"Softmax":            softmax,
@@ -146,22 +146,28 @@ func each(f func(float64) float64) factory {
 	})
 }
 
-func gelu(n *onnxfile.Node, opset int) (operator, error) {
-	if a := n.Attributes["approximate"]; a != nil && a.Text == "tanh" {
-		return each(func(x float64) float64 {
-			return x * (1 + math.Tanh(math.Sqrt(2/math.Pi)*(x+0.044715*x*x*x))) / 2
-		})(n, opset)
-	}
-	return checked(1, 1, func(in []*Tensor) (*Tensor, error) {
+// lists is each for a function that takes lists. The result for a value must not
+// depend on where it is in the list.
+func lists(f func(dst, src []float32)) factory {
+	return simple(1, 1, func(in []*Tensor) (*Tensor, error) {
 		x := in[0]
 		if err := want(x, floatKind); err != nil {
 			return nil, err
 		}
 		out := reuse(x)
 		n := len(x.floats)
-		cpu.Parallel(cpu.Cores(n, n, minFunction), n, func(from, to int) { geluList(out.floats[from:to], x.floats[from:to]) })
+		cpu.Parallel(cpu.Cores(n, n, minFunction), n, func(from, to int) { f(out.floats[from:to], x.floats[from:to]) })
 		return out, nil
-	}), nil
+	})
+}
+
+func gelu(n *onnxfile.Node, opset int) (operator, error) {
+	if a := n.Attributes["approximate"]; a != nil && a.Text == "tanh" {
+		return each(func(x float64) float64 {
+			return x * (1 + math.Tanh(math.Sqrt(2/math.Pi)*(x+0.044715*x*x*x))) / 2
+		})(n, opset)
+	}
+	return lists(geluList)(n, opset)
 }
 
 // arithmetic returns the factory of an operator on two tensors of the same

@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"math"
 	"slices"
+	"sync"
 
 	"github.com/lnashier/gonet"
 	"github.com/lnashier/gonet/internal/cpu"
@@ -144,6 +145,9 @@ func combine[T, R any](p pairing, out []R, a, b []T, f func(a, b T) R) {
 	})
 }
 
+// repeated keeps memory for combineLists.
+var repeated = sync.Pool{New: func() any { return new([256]float32) }}
+
 // combineLists is combine for a function that takes lists, such as addLists.
 func combineLists(p pairing, out, a, b []float32, f func(dst, a, b []float32)) {
 	p = p.merged()
@@ -154,7 +158,8 @@ func combineLists(p pairing, out, a, b []float32, f func(dst, a, b []float32)) {
 			return
 		}
 		// One value goes with all of a list, so repeat it.
-		var same [256]float32
+		same := repeated.Get().(*[256]float32)
+		defer repeated.Put(same)
 		value := a[i]
 		if stepB == 0 {
 			value = b[j]

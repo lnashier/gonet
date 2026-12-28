@@ -90,7 +90,7 @@ We suggest starting with this in an example, and moving it into the SDK once we 
    reference for 400 random settings. In one detail, `align_corners` with a size that is rounded down, we follow
    `onnxruntime` instead of the official cases.
    Later, we added the mode `nearest`, and the operators `Split`, `Tile`, `Sin`, `Cos` and `CumSum`. They pass 41 more
-   official cases. With them, the package has every operator that YOLOv8 and DETR use. We have not tried the real models.
+   official cases. With them, YOLOv8 and DETR run as well; see the end of this document.
 3. **Done:** fast convolutions: prepared weights, several cores, depthwise loops in assembly, merged steps. These are the
    times for networks with random weights on an Apple M1 Max, in milliseconds. `BenchmarkImages` measures them. The
    comparison with `onnxruntime` on real models follows in step 4.
@@ -111,6 +111,18 @@ We suggest starting with this in an example, and moving it into the SDK once we 
 - **Eight cores:** 1.1 to 1.9 times for five models, within our goal of 2.5. MobileNetV4, the smallest one, takes 2.8 times as
   long, 5 ms instead of 2.
 - **x86-64** is tested, but we have not compared the speed with `onnxruntime` there.
+
+**Models that find objects,** compared later in the same way, with a photo of two people. Times are in milliseconds:
+
+| Model                          | gonet, 1 core | `onnxruntime`, 1 core | gonet, 8 cores | `onnxruntime`, 8 cores |
+|--------------------------------|---------------|-----------------------|----------------|------------------------|
+| YOLOv8 nano, poses, 640 x 640  | 164           | 133                   | 41             | 30                     |
+| DETR, 480 x 640                | 813           | 670                   | 169            | 165                    |
+| DETR, 800 x 1066               | 2,309         | 1,889                 | 421            | 397                    |
+
+The results are the same except for rounding. The largest difference in the position of a box is 0.0014 of the size of the
+image, for DETR with the larger image. `onnxruntime` differs from itself by up to 0.001 there, depending on its settings and
+the number of cores.
 
 ## Decisions
 
