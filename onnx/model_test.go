@@ -255,6 +255,8 @@ func FuzzRun(f *testing.F) {
 		step("e = GlobalAveragePool(d)").step("y = Flatten:axis=2(e)").build("y"), int64(1), 4)
 	f.Add(newFile("x:float:02", "ids:int:0").step("a = MatMul(x, x)").step("b = Gather(a, ids)").step("s = Shape(b)").
 		step("c = Expand(b, s)").step("d = Slice(c, ids, s)").step("y = Reshape(d, ids)").build("y"), int64(-1), 3)
+	f.Add(newFile("x:float:0000", "s:float:4", "n:int:4").step("a = Resize:mode=linear(x, , s)").
+		step("y = Resize:mode=cubic;coordinate_transformation_mode=align_corners;exclude_outside=1(a, , , n)").build("y"), int64(2), 3)
 	maxValues = 1 << 12
 	f.Fuzz(func(t *testing.T, data []byte, number int64, size int) {
 		m, err := Load(bytes.NewReader(data))

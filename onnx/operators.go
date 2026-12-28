@@ -51,6 +51,7 @@ func init() {
 		"GlobalAveragePool":  simple(1, 1, globalAveragePool),
 		"BatchNormalization": batchNormalization,
 		"Clip":               clip,
+		"Resize":             resize,
 
 		"Cast":            cast,
 		"Concat":          concat,

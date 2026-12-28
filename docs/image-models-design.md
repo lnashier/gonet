@@ -84,9 +84,11 @@ We suggest starting with this in an example, and moving it into the SDK once we 
 ## Build order
 
 1. **Done:** `Conv` in all forms and the simple operators, correct but not fast. They pass 43 official test cases, and
-   match a slow reference for 800 random settings. We expect seven of the ten models to run now, but have not tried real
-   ones yet. Images with three dimensions, such as scans of a body, are not supported.
-2. `Resize`, for DINOv2 and YOLOS.
+   match a slow reference for 800 random settings. We expect seven of the ten models to run with these, but have not tried
+   real ones yet. Images with three dimensions, such as scans of a body, are not supported.
+2. **Done:** `Resize` for DINOv2 and YOLOS, linear and cubic. It passes 14 official test cases, and matches a slow
+   reference for 400 random settings. In one detail, `align_corners` with a size that is rounded down, we follow
+   `onnxruntime` instead of the official cases.
 3. Fast convolutions: prepared weights, several cores, depthwise loops in assembly, merged steps.
 4. Comparison with `onnxruntime`, an example that recognizes photos, documentation.
 
