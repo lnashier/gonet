@@ -6,6 +6,7 @@ import (
 	"errors"
 	"flag"
 	"fmt"
+	"image"
 	"math"
 	"os"
 	"path/filepath"
@@ -14,13 +15,15 @@ import (
 	"time"
 
 	"github.com/lnashier/gonet/onnx"
+	"github.com/lnashier/gonet/pixels"
 )
 
 // recognizer says what is in a photo. The model knows 1,000 things, such as
 // kinds of animals, vehicles and food.
 type recognizer struct {
-	model *onnx.Model
-	names map[string]string // by number
+	settings pixels.Settings // how the model takes photos
+	model    *onnx.Model
+	names    map[string]string // by number
 }
 
 func loadRecognizer(folder string) (*recognizer, error) {
@@ -34,11 +37,15 @@ func loadRecognizer(folder string) (*recognizer, error) {
 	if err := json.Unmarshal(data, &config); err != nil {
 		return nil, err
 	}
+	settings, err := pixels.LoadFile(filepath.Join(folder, "preprocessor_config.json"))
+	if err != nil {
+		return nil, err
+	}
 	model, err := onnx.LoadFile(filepath.Join(folder, "model.onnx"))
 	if err != nil {
 		return nil, err
 	}
-	return &recognizer{model, config.Names}, nil
+	return &recognizer{settings, model, config.Names}, nil
 }
 
 type guess struct {
@@ -47,9 +54,13 @@ type guess struct {
 }
 
 // recognize returns all things that the model knows, the most likely first.
-func (r *recognizer) recognize(ctx context.Context, p photo) ([]guess, error) {
+func (r *recognizer) recognize(ctx context.Context, photo image.Image) ([]guess, error) {
+	batch, err := r.settings.Prepare(photo)
+	if err != nil {
+		return nil, err
+	}
 	outputs, err := r.model.Run(ctx, map[string]onnx.Tensor{
-		r.model.Inputs()[0].Name: onnx.Floats(p.forModel(), 1, 3, 224, 224),
+		r.model.Inputs()[0].Name: onnx.Floats(batch.Values, batch.Shape...),
 	})
 	if err != nil {
 		return nil, err
@@ -93,12 +104,12 @@ func runRecognize(ctx context.Context, args []string) error {
 		return fmt.Errorf("%w\nDownload the model first: go run . download", err)
 	}
 	for _, name := range flags.Args() {
-		p, err := readPhoto(name)
+		photo, err := pixels.DecodeFile(name)
 		if err != nil {
-			return fmt.Errorf("%s: %w", name, err)
+			return err
 		}
 		start := time.Now()
-		guesses, err := r.recognize(ctx, p)
+		guesses, err := r.recognize(ctx, photo)
 		if err != nil {
 			return fmt.Errorf("%s: %w", name, err)
 		}

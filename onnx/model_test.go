@@ -39,7 +39,7 @@ func value(description string) onnxfile.Message {
 	if len(parts) < 2 {
 		return v
 	}
-	tensor.Integer(1, map[string]uint64{"float": 1, "int": 7, "bool": 9}[parts[1]])
+	tensor.Integer(1, map[string]uint64{"float": 1, "uint8": 2, "int8": 3, "int": 7, "bool": 9}[parts[1]])
 	if len(parts) > 2 {
 		for _, c := range parts[2] {
 			var d onnxfile.Message
@@ -306,6 +306,9 @@ func FuzzRun(f *testing.F) {
 		step("a = Conv:group=2;pads=1,1,1,1(x, w)").step("b = BatchNormalization(a, one, one, one, one)").step("y = Relu(b)").build("y"), int64(1), 2)
 	f.Add(newFile("x:float:00", "n:int:2", "axis:int:1").step("a, b = Split(x, n)").step("c = Tile(a, n)").step("d = CumSum:reverse=1(c, axis)").
 		step("e, y = Split:axis=1(d)").build("y", "b"), int64(1), 2)
+	f.Add(newFile("x:float:00", "s:float:").constant("w", make([]byte, 40*40), 3, 40, 40).constant("z", []byte{3}, 3).
+		step("q, qs, qz = DynamicQuantizeLinear(x)").step("m = MatMulInteger(q, w, qz, z)").step("c = Cast:to=1(m)").step("y = Mul(c, qs)").
+		step("g = Gather(w, m)").step("d = DequantizeLinear(g, s, z)").build("y", "d"), int64(1), 5)
 	maxValues = 1 << 12
 	f.Fuzz(func(t *testing.T, data []byte, number int64, size int) {
 		m, err := Load(bytes.NewReader(data))

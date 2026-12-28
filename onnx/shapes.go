@@ -209,18 +209,24 @@ func expandTo(t *Tensor, shape []int) (*Tensor, error) {
 
 // copyValue copies value j of from to value i of t, which has the same kind.
 func (t *Tensor) copyValue(i int, from *Tensor, j int) {
-	if t.kind == floatKind {
+	switch {
+	case t.kind == floatKind:
 		t.floats[i] = from.floats[j]
-	} else {
+	case t.isBytes():
+		t.bytes[i] = from.bytes[j]
+	default:
 		t.ints[i] = from.ints[j]
 	}
 }
 
 // copyValues copies n values from position j of from to position i of t.
 func (t *Tensor) copyValues(i int, from *Tensor, j, n int) {
-	if t.kind == floatKind {
+	switch {
+	case t.kind == floatKind:
 		copy(t.floats[i:i+n], from.floats[j:j+n])
-	} else {
+	case t.isBytes():
+		copy(t.bytes[i:i+n], from.bytes[j:j+n])
+	default:
 		copy(t.ints[i:i+n], from.ints[j:j+n])
 	}
 }

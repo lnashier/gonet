@@ -12,9 +12,17 @@ import (
 // matMul multiplies matrices as ONNX and NumPy do: the last two dimensions are
 // the matrices, and those before are batches, which are repeated if needed.
 func matMul(a, b *Tensor) (*Tensor, error) {
+	return multiplyMatrices(a, b, (*multiplication).run)
+}
+
+// multiplyMatrices is matMul with a function that does the work. It is not called
+// if there is none.
+func multiplyMatrices(a, b *Tensor, run func(p *multiplication)) (*Tensor, error) {
 	for _, t := range []*Tensor{a, b} {
-		if err := want(t, floatKind); err != nil {
-			return nil, err
+		if t.prepared == nil {
+			if err := want(t, floatKind); err != nil {
+				return nil, err
+			}
 		}
 		if len(t.shape) == 0 {
 			return nil, fmt.Errorf("%w: a single number", gonet.ErrShape)
@@ -49,7 +57,7 @@ func matMul(a, b *Tensor) (*Tensor, error) {
 		} else {
 			batches.each(func(o, i, j int) { p.batches = append(p.batches, batch{o, i, j}) })
 		}
-		p.run()
+		run(&p)
 	}
 	if len(a.shape) == 1 {
 		out.shape = slices.Delete(out.shape, len(out.shape)-2, len(out.shape)-1)
@@ -93,6 +101,10 @@ var maxStrips = 1 << 24
 type strips struct {
 	values []float32
 	depth  int
+
+	// Instead of values, for weights with 8 bits.
+	bytes       []uint8
+	differences *differences
 }
 
 // multiplication adds the products of matrices a, with rows x inner values, and
@@ -120,13 +132,17 @@ func (p *multiplication) run() {
 		return
 	}
 	// As many batches at once as fit into the memory for strips.
-	depth := min(p.inner, maxDepth)
-	size := depth * (roundUp(p.rows, tileRows) + roundUp(p.columns, tileColumns))
-	for batches := range slices.Chunk(p.batches, max(1, maxStrips/size)) {
+	for batches := range slices.Chunk(p.batches, p.batchesAtOnce(maxDepth)) {
 		for start := 0; start < p.inner; start += maxDepth {
 			p.multiply(batches, start, min(maxDepth, p.inner-start))
 		}
 	}
+}
+
+// batchesAtOnce returns how many batches fit into the memory for strips, for up
+// to depth steps.
+func (p *multiplication) batchesAtOnce(depth int) int {
+	return max(1, maxStrips/(min(p.inner, depth)*(roundUp(p.rows, tileRows)+roundUp(p.columns, tileColumns))))
 }
 
 // multiply does the given steps for some batches.
@@ -171,13 +187,13 @@ func (p *multiplication) multiply(batches []batch, start, depth int) {
 	cpu.Parallel(min(cores, n), n, func(from, to int) {
 		for i := from; i < to; i++ {
 			t, block, first := i/(blocks*groups), i/groups%blocks, i%groups*group
-			a := strips{(*allA)[t*stripsA*sizeA:][:stripsA*sizeA], depth}
+			a := strips{values: (*allA)[t*stripsA*sizeA:][:stripsA*sizeA], depth: depth}
 			var b strips
 			offset := 0
 			if p.prepared != nil {
 				b, offset = *p.prepared, start
 			} else {
-				b = strips{(*allB)[t*stripsB*sizeB:][:stripsB*sizeB], depth}
+				b = strips{values: (*allB)[t*stripsB*sizeB:][:stripsB*sizeB], depth: depth}
 			}
 			dst := p.dst[batches[t].dst*p.rows*p.columns:][:p.rows*p.columns]
 			p.tiles(dst, a, b, offset, block*blockStrips, min(stripsA, (block+1)*blockStrips), first, min(stripsB, first+group))
@@ -188,10 +204,22 @@ func (p *multiplication) multiply(batches []batch, start, depth int) {
 // tiles computes the tiles for some strips of a and b. The steps of b start at
 // offset.
 func (p *multiplication) tiles(dst []float32, a, b strips, offset, fromA, toA, fromB, toB int) {
+	var wide *[]float32
+	if b.bytes != nil {
+		wide = getBuffer(blockDepth * tileColumns)
+		defer buffers.Put(wide)
+	}
 	for start := 0; start < a.depth; start += blockDepth {
 		depth := min(blockDepth, a.depth-start)
 		for j := fromB; j < toB; j++ {
-			stripB := b.values[(j*b.depth+offset+start)*tileColumns:][:depth*tileColumns]
+			at, size := (j*b.depth+offset+start)*tileColumns, depth*tileColumns
+			var stripB []float32
+			if b.bytes == nil {
+				stripB = b.values[at:][:size]
+			} else {
+				stripB = (*wide)[:size]
+				b.differences.convert(stripB, b.bytes[at:][:size])
+			}
 			columns := min(tileColumns, p.columns-j*tileColumns)
 			for i := fromA; i < toA; i++ {
 				stripA := a.values[(i*a.depth+start)*tileRows:][:depth*tileRows]
@@ -258,7 +286,7 @@ func prepare(t *Tensor) *Tensor {
 	inner, columns := t.shape[0], t.shape[1]
 	n := roundUp(columns, tileColumns) / tileColumns
 	size := inner * tileColumns
-	s := &strips{make([]float32, n*size), inner}
+	s := &strips{values: make([]float32, n*size), depth: inner}
 	cpu.Parallel(cpu.Cores(n, inner*columns, minWork), n, func(from, to int) {
 		for i := from; i < to; i++ {
 			cutColumns(s.values[i*size:][:size], t.floats, columns, i)

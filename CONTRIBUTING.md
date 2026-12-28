@@ -41,6 +41,9 @@ To measure speed:
 go test -run '^$' -bench . -benchmem . ./onnx ./wordpiece
 ```
 
+To compare models with `onnxruntime` on x86-64 and ARM64 servers, start the workflow "Compare with onnxruntime" on the
+Actions page. Its script `.github/scripts/compare.sh` also runs on your computer.
+
 ## Rules we rely on
 
 - **Same seed, same network.** The number of CPU cores must not change any result, not even by rounding.

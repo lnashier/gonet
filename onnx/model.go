@@ -31,6 +31,8 @@ type Model struct {
 	constants map[int]*Tensor // by the number of the value
 	inputAt   []int           // the number of the value for each input
 	outputAt  []int
+
+	byteInputs map[int]kind // the inputs with 8-bit integers
 }
 
 // Value describes an input or output of a model.
@@ -104,7 +106,7 @@ func newModel(data []byte) (*Model, error) {
 
 	simplify(file)
 
-	m := &Model{constants: map[int]*Tensor{}}
+	m := &Model{constants: map[int]*Tensor{}, byteInputs: map[int]kind{}}
 	foldLeft := 1 << 16 // values that fold may compute
 	for _, c := range file.Constants {
 		if size, err := c.Size(); err == nil {
@@ -137,6 +139,9 @@ func newModel(data []byte) (*Model, error) {
 
 	for _, in := range file.Inputs {
 		m.inputs = append(m.inputs, newValue(in))
+		if k, ok := byteKindOf(in.Kind); ok {
+			m.byteInputs[len(m.inputs)-1] = k
+		}
 		m.inputAt = append(m.inputAt, define(in.Name))
 	}
 	p := preparing{Model: m, done: map[weights]int{}, groups: map[int]int{}, users: map[string]int{}}
@@ -152,6 +157,9 @@ func newModel(data []byte) (*Model, error) {
 		run, err := operators[n.Operator](n, file.Opset)
 		if err != nil {
 			return nil, fmt.Errorf("%s: %w", n, err)
+		}
+		if !readsBytes[n.Operator] {
+			run = withoutBytes(run)
 		}
 		s := step{name: n.String(), run: run}
 		for _, name := range n.Inputs {
@@ -199,7 +207,8 @@ func newModel(data []byte) (*Model, error) {
 type weights struct {
 	value     int
 	transpose bool
-	groups    int // for the filters of a convolution, or 0
+	groups    int   // for the filters of a convolution, or 0
+	zero      int64 // for 8-bit integers
 }
 
 // preparing replaces the weights of matrix multiplications and convolutions by
@@ -212,16 +221,37 @@ type preparing struct {
 }
 
 func (p *preparing) prepare(n *onnxfile.Node, s *step) {
-	if n.Operator != "MatMul" && n.Operator != "Gemm" && n.Operator != "Conv" || len(s.inputs) < 2 {
+	if len(s.inputs) < 2 {
 		return
 	}
-	w := weights{value: s.inputs[1], transpose: n.Operator == "Gemm" && n.Int("transB", 0) != 0}
-	if n.Operator == "Conv" {
+	w := weights{value: s.inputs[1]}
+	switch n.Operator {
+	case "MatMul":
+	case "Gemm":
+		w.transpose = n.Int("transB", 0) != 0
+	case "Conv", "ConvInteger", scaledConv:
 		w.groups = n.Int("group", 1)
+		if n.Operator != "Conv" && len(s.inputs) > 3 {
+			w.zero = int64(s.inputs[3]) // which zeros; the same filters can have others elsewhere
+		}
 		if other, ok := p.groups[w.value]; ok && other != w.groups {
 			return
 		}
 		p.groups[w.value] = w.groups
+	case "MatMulInteger", scaledMul:
+		if len(s.inputs) > 3 && s.inputs[3] >= 0 {
+			points := p.constants[s.inputs[3]]
+			if points == nil {
+				return
+			}
+			zeros, err := zerosOf(points, points.len())
+			if err != nil || len(zeros) != 1 {
+				return // with several, there is no fast way
+			}
+			w.zero = zeros[0]
+		}
+	default:
+		return
 	}
 	t := p.constants[w.value]
 	if t == nil {
@@ -232,9 +262,20 @@ func (p *preparing) prepare(n *onnxfile.Node, s *step) {
 		if w.transpose && len(t.shape) == 2 {
 			t = permute(t, []int{1, 0})
 		}
-		if w.groups > 0 {
+		switch n.Operator {
+		case "ConvInteger", scaledConv:
+			t = p.centerFilters(t, s)
+			if t == nil {
+				return
+			}
+			if fast := prepareFilters(t, w.groups); fast != nil {
+				t = fast
+			}
+		case "Conv":
 			t = prepareFilters(t, w.groups)
-		} else {
+		case "MatMulInteger", scaledMul:
+			t = prepareBytes(t, w.zero)
+		default:
 			t = prepare(t)
 		}
 		if t == nil {
@@ -249,6 +290,23 @@ func (p *preparing) prepare(n *onnxfile.Node, s *step) {
 		// Free the memory now, before reading the next ones.
 		delete(p.constants, w.value)
 	}
+}
+
+// centerFilters returns the filters of a ConvInteger minus their zeros, or nil if
+// it must wait until the model runs.
+func (p *preparing) centerFilters(filters *Tensor, s *step) *Tensor {
+	var zeros *Tensor
+	if len(s.inputs) > 3 && s.inputs[3] >= 0 {
+		if zeros = p.constants[s.inputs[3]]; zeros == nil {
+			return nil
+		}
+	}
+	t, err := centeredFilters(filters, zeros)
+	if err != nil {
+		return nil // Run reports it
+	}
+	t.buffer = nil
+	return t
 }
 
 // dropUnused forgets the constants that no step needs any more.
@@ -371,6 +429,12 @@ func (m *Model) run(ctx context.Context, inputs map[string]Tensor) (map[string]T
 		}
 		t.buffer = nil
 		values[m.inputAt[i]] = &t
+		if k, ok := m.byteInputs[i]; ok {
+			var err error
+			if values[m.inputAt[i]], err = t.narrowed(k); err != nil {
+				return nil, fmt.Errorf("onnx: input %q: %w", in.Name, err)
+			}
+		}
 	}
 	if len(inputs) > len(m.inputs) {
 		for name := range inputs {
@@ -424,7 +488,7 @@ func (m *Model) run(ctx context.Context, inputs map[string]Tensor) (map[string]T
 
 	outputs := make(map[string]Tensor, len(m.outputs))
 	for i, out := range m.outputs {
-		t := *values[m.outputAt[i]]
+		t := *values[m.outputAt[i]].widened()
 		t.buffer = nil
 		outputs[out.Name] = t
 	}

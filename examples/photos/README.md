@@ -1,7 +1,7 @@
 # Photo recognition example
 
-This example says what is in a photo. A small image model, trained with PyTorch, runs in Go with gonet's `onnx` package.
-It knows 1,000 things, such as kinds of animals, vehicles, food and landscapes.
+This example says what is in a photo. A small image model, trained with PyTorch, runs in Go with gonet's packages
+`pixels` and `onnx`. It knows 1,000 things, such as kinds of animals, vehicles, food and landscapes.
 
 We also use the example to compare the package with `onnxruntime`, the most widely used program for such models.
 
@@ -31,16 +31,12 @@ photo.jpg, in 7ms:
 
 JPEG, PNG and GIF files work, and you can name several at once. `-n 5` shows five guesses.
 
-**For your own service,** copy `photo.go` and `recognize.go`, and note:
+**For your own service,** copy `recognize.go`, and note:
 
 - **Every model needs its own preparation:** the size, how much of the edges to cut off, and the averages and spreads of the
-  colors. The file `preprocessor_config.json` next to a model says what it needs. `forModel` has the values for MobileNetV4.
-- **Making a photo smaller** changes the results a little, depending on how it is done. `resize` gives exactly the same bytes as
-  Pillow, the library that most models were trained with.
+  colors. The file `preprocessor_config.json` next to a model says what it needs, and the package `pixels` follows it.
 - **JPEG files** are read a little differently by Go and Pillow. The guesses were the same in our tests, but the
   percentages moved by up to 4 points.
-- **Photos from phones** can be stored on their side, with a note on how to turn them. Go does not read this note, so turn
-  them first.
 - **The model always answers,** even if a photo shows nothing that it knows. Low percentages are a sign of that.
 
 ## Results

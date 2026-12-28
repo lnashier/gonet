@@ -36,6 +36,11 @@ func init() {
 		"Sqrt":               each(math.Sqrt),
 		"Erf":                each(math.Erf),
 		"Tanh":               each(math.Tanh),
+		"Exp":                each(math.Exp),
+		"Log":                each(math.Log),
+		"Mish":               lists(mishList),
+		longMish:             simple(2, 2, mishWithOne),
+		"LeakyRelu":          leakyRelu,
 		"Sin":                each(math.Sin),
 		"Cos":                each(math.Cos),
 		"Sigmoid":            lists(sigmoidList),
@@ -55,6 +60,14 @@ func init() {
 		"BatchNormalization": batchNormalization,
 		"Clip":               clip,
 		"Resize":             resize,
+
+		"QuantizeLinear":        quantize,
+		"DequantizeLinear":      dequantize,
+		"DynamicQuantizeLinear": func(*onnxfile.Node, int) (operator, error) { return dynamicQuantize, nil },
+		"MatMulInteger":         simple(2, 4, matMulInteger),
+		"ConvInteger":           convInteger,
+		scaledMul:               simple(5, 5, scaledMatMul),
+		scaledConv:              scaledConvolution,
 
 		"Cast":            cast,
 		"Concat":          concat,
@@ -159,6 +172,35 @@ func lists(f func(dst, src []float32)) factory {
 		cpu.Parallel(cpu.Cores(n, n, minFunction), n, func(from, to int) { f(out.floats[from:to], x.floats[from:to]) })
 		return out, nil
 	})
+}
+
+// mishWithOne is a Mish that was several steps. The second input is the 1 that
+// they added. It can only add dimensions of size 1 to the result.
+func mishWithOne(in []*Tensor) (*Tensor, error) {
+	x := in[0]
+	if err := want(x, floatKind); err != nil {
+		return nil, err
+	}
+	out := reuse(x)
+	n := len(x.floats)
+	cpu.Parallel(cpu.Cores(n, n, minFunction), n, func(from, to int) { mishList(out.floats[from:to], x.floats[from:to]) })
+	if more := len(in[1].shape) - len(x.shape); more > 0 {
+		return out.withShape(append(slices.Repeat([]int{1}, more), x.shape...)), nil
+	}
+	return out, nil
+}
+
+// leakyRelu multiplies negative values by a small number.
+func leakyRelu(n *onnxfile.Node, opset int) (operator, error) {
+	alpha := float32(n.Float("alpha", 0.01))
+	return lists(func(dst, src []float32) {
+		for i, v := range src {
+			if v < 0 {
+				v *= alpha
+			}
+			dst[i] = v
+		}
+	})(n, opset)
 }
 
 func gelu(n *onnxfile.Node, opset int) (operator, error) {

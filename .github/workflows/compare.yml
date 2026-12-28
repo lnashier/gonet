@@ -1,0 +1,57 @@
+name: Compare with onnxruntime
+
+# Start this by hand on the Actions page. It downloads models of up to 532 MB
+# each, which are gone when the job ends.
+on:
+  workflow_dispatch:
+    inputs:
+      models:
+        description: Which models to compare
+        type: choice
+        default: minilm
+        options:
+          - minilm
+          - small ones
+          - all
+
+permissions:
+  contents: read
+
+jobs:
+  compare:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, ubuntu-24.04-arm] # x86-64 and ARM64
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 60
+    env:
+      GOTOOLCHAIN: local
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-go@v7
+        with:
+          go-version: stable
+          cache: false
+      - uses: actions/setup-python@v7
+        with:
+          python-version: "3.13"
+      - name: Install onnxruntime
+        run: |
+          pip install --only-binary :all: -r examples/embeddings/requirements.txt
+      - name: Compare
+        env:
+          MODELS: ${{ inputs.models }}
+        run: |
+          case $MODELS in
+            minilm) models="minilm" ;;
+            "small ones") models="minilm bge mobilenetv4 efficientnet resnet50 yolos dinov2" ;;
+            all) models="minilm bge distilbert bert mobilenetv4 efficientnet resnet50 yolos dinov2 vit" ;;
+          esac
+          {
+            echo "### ${{ matrix.os }}: $(lscpu | sed -n 's/^Model name: *//p' | head -1), $(nproc) cores"
+            echo
+            echo "Times for one text of 128 word parts, or one image. These computers are shared, so the times vary."
+            echo
+          } | tee -a "$GITHUB_STEP_SUMMARY"
+          .github/scripts/compare.sh $models | tee -a "$GITHUB_STEP_SUMMARY"

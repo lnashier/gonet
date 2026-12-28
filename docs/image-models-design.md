@@ -69,7 +69,7 @@ We suggest starting with this in an example, and moving it into the SDK once we 
 
 ## Not part of this
 
-- **Models with 8-bit or 16-bit numbers,** and GPUs.
+- **Models with 8-bit or 16-bit numbers,** and GPUs. We added 8-bit models later.
 - **Training.**
 - **Drawing boxes** and other steps after the model, except in the example.
 
@@ -119,10 +119,24 @@ We suggest starting with this in an example, and moving it into the SDK once we 
 | YOLOv8 nano, poses, 640 x 640  | 164           | 133                   | 41             | 30                     |
 | DETR, 480 x 640                | 813           | 670                   | 169            | 165                    |
 | DETR, 800 x 1066               | 2,309         | 1,889                 | 421            | 397                    |
+| YOLOv4, 416 x 416              | 789           | 757                   | 150            | 152                    |
 
 The results are the same except for rounding. The largest difference in the position of a box is 0.0014 of the size of the
 image, for DETR with the larger image. `onnxruntime` differs from itself by up to 0.001 there, depending on its settings and
 the number of cores.
+
+**8-bit models,** also compared later. Times are in milliseconds:
+
+| Model                                 | Memory | gonet, 1 core | `onnxruntime`, 1 core | gonet, 8 cores | `onnxruntime`, 8 cores |
+|---------------------------------------|--------|---------------|-----------------------|----------------|------------------------|
+| all-MiniLM-L6-v2, 128 word parts      | 21 MB  | 46            | 15                    | 19             | 4                      |
+| MobileNetV4 small                     | 11 MB  | 16            | 8                     | 12             | 7                      |
+
+- **Why they are not faster:** weights stay bytes in memory, but the matrix loops still take 32-bit numbers. Processors have
+  instructions for bytes that `onnxruntime` uses. Loops for those would be the next step.
+- **Precision:** the matrix products are exact. Whole results of MiniLM still differ by up to 0.23 with values up to 6, because
+  rounding to 8 bits turns tiny differences into larger ones. `onnxruntime` differs from itself by up to 0.43 when its
+  optimizations are off. MobileNetV4 agrees within 0.00001.
 
 ## Decisions
 

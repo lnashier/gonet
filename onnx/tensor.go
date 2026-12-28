@@ -20,6 +20,7 @@ type Tensor struct {
 	kind   kind
 	floats []float32
 	ints   []int64 // also for bools, as 0 and 1
+	bytes  []uint8 // for 8-bit integers
 
 	buffer   *buffer // of floats, or nil if their memory must not be reused
 	prepared *strips // instead of floats, for a weight matrix; see prepare
@@ -31,9 +32,11 @@ const (
 	floatKind kind = iota
 	intKind
 	boolKind
+	byteKind   // from 0 to 255
+	signedKind // from -128 to 127
 )
 
-func (k kind) String() string { return []string{"float", "int", "bool"}[k] }
+func (k kind) String() string { return []string{"float", "int", "bool", "uint8", "int8"}[k] }
 
 // Floats returns a tensor of 32-bit floating-point numbers. It keeps data and
 // does not copy it. Without a shape, it has one dimension.
@@ -66,7 +69,7 @@ func (t Tensor) Ints() []int64 { return t.ints }
 
 // check returns an error if the shape does not fit the data.
 func (t Tensor) check() error {
-	have := len(t.floats) + len(t.ints)
+	have := t.len()
 	size, err := sizeOf(t.shape)
 	if err != nil {
 		return err
@@ -88,7 +91,7 @@ func (t Tensor) checkNaN() error {
 }
 
 // len returns the number of values.
-func (t *Tensor) len() int { return len(t.floats) + len(t.ints) }
+func (t *Tensor) len() int { return len(t.floats) + len(t.ints) + len(t.bytes) }
 
 // sizeOf returns the number of values in a tensor of the given shape.
 func sizeOf(shape []int) (int, error) {
@@ -125,7 +128,13 @@ func newTensor(k kind, shape []int) (*Tensor, error) {
 		clear(t.floats)
 		return t, nil
 	}
-	return &Tensor{shape: slices.Clone(shape), kind: k, ints: make([]int64, size)}, nil
+	t := &Tensor{shape: slices.Clone(shape), kind: k}
+	if t.isBytes() {
+		t.bytes = make([]uint8, size)
+	} else {
+		t.ints = make([]int64, size)
+	}
+	return t, nil
 }
 
 // withShape returns a tensor with the same data in another shape, which must
@@ -136,7 +145,8 @@ func (t *Tensor) withShape(shape []int) *Tensor {
 	return &c
 }
 
-// kindOf returns how a tensor holds the numbers of a kind in a file.
+// kindOf returns how a tensor holds the numbers of a kind in a file. For 8-bit
+// integers, see byteKindOf.
 func kindOf(k onnxfile.Kind) (kind, error) {
 	switch k {
 	case onnxfile.Float32, onnxfile.Float64:
@@ -149,8 +159,26 @@ func kindOf(k onnxfile.Kind) (kind, error) {
 	return 0, fmt.Errorf("%w: values of type %d", gonet.ErrUnsupported, k)
 }
 
+// byteKindOf returns the kind for 8-bit integers in a file, and ok if they are.
+func byteKindOf(k onnxfile.Kind) (_ kind, ok bool) {
+	switch k {
+	case onnxfile.Uint8:
+		return byteKind, true
+	case onnxfile.Int8:
+		return signedKind, true
+	}
+	return 0, false
+}
+
 // fromFile converts a constant of a model.
 func fromFile(c *onnxfile.Tensor) (*Tensor, error) {
+	if k, ok := byteKindOf(c.Kind); ok {
+		bytes, err := c.Bytes()
+		if err != nil {
+			return nil, err
+		}
+		return &Tensor{shape: slices.Clone(c.Dims), kind: k, bytes: bytes}, nil
+	}
 	k, err := kindOf(c.Kind)
 	if err != nil {
 		return nil, err

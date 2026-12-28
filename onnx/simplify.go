@@ -16,6 +16,12 @@ func simplify(file *onnxfile.Model) {
 		switch n.Operator {
 		case "Erf":
 			g.findGelu(n)
+		case "Exp":
+			g.findMish(n)
+		case "MatMulInteger":
+			g.findScale(n, scaledMul)
+		case "ConvInteger":
+			g.findScale(n, scaledConv)
 		case "ReduceMean":
 			g.findNormalization(n)
 		case "Conv":
@@ -104,8 +110,16 @@ func other(n *onnxfile.Node, name string) string {
 // number returns the value of a constant with one value and at most one
 // dimension, or NaN.
 func (g *graph) number(name string) float64 {
+	if c := g.file.Constants[name]; c == nil || len(c.Dims) > 1 {
+		return math.NaN()
+	}
+	return g.single(name)
+}
+
+// single is number for a constant with any number of dimensions.
+func (g *graph) single(name string) float64 {
 	c := g.file.Constants[name]
-	if c == nil || len(c.Dims) > 1 {
+	if c == nil {
 		return math.NaN()
 	}
 	if size, err := c.Size(); err != nil || size != 1 {
@@ -167,6 +181,37 @@ func (g *graph) findGelu(e *onnxfile.Node) {
 	if half := g.makers[factor]; is(half, "Mul") && len(g.users[factor]) == 1 && g.number(other(half, x)) == 0.5 {
 		g.replace([]*onnxfile.Node{scaled, e, half, plus, product}, "Gelu", []string{x}, nil)
 	}
+}
+
+// findScale replaces a product of integers that is turned into floating-point
+// numbers and multiplied by a scale.
+func (g *graph) findScale(n *onnxfile.Node, operator string) {
+	cast := g.next(n, "Cast")
+	product := g.next(cast, "Mul")
+	if product == nil || onnxfile.Kind(cast.Int("to", 0)) != onnxfile.Float32 || len(n.Inputs) != 4 || slices.Contains(n.Inputs, "") {
+		return
+	}
+	scale := other(product, cast.Outputs[0])
+	g.replace([]*onnxfile.Node{n, cast, product}, operator, append(slices.Clone(n.Inputs), scale), n.Attributes)
+}
+
+// findMish replaces x * tanh(ln(1 + e^x)), where e computes e^x.
+func (g *graph) findMish(e *onnxfile.Node) {
+	plus := g.next(e, "Add")
+	if plus == nil || len(e.Inputs) != 1 {
+		return
+	}
+	x, one := e.Inputs[0], other(plus, e.Outputs[0])
+	number := one
+	if m := g.makers[one]; is(m, "Reshape") && len(m.Inputs) == 2 {
+		number = m.Inputs[0]
+	}
+	tanh := g.next(g.next(plus, "Log"), "Tanh")
+	product := g.next(tanh, "Mul")
+	if g.single(number) != 1 || product == nil || other(product, tanh.Outputs[0]) != x {
+		return
+	}
+	g.replace([]*onnxfile.Node{e, plus, g.next(plus, "Log"), tanh, product}, longMish, []string{x, one}, nil)
 }
 
 // findNormalization replaces a layer normalization over the last dimension,

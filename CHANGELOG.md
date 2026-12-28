@@ -2,6 +2,15 @@
 
 This file lists the changes that matter to users of gonet. Until v1.0, a new minor version may change the API.
 
+## Unreleased
+
+### Added
+
+- Package `pixels` turns photos into the numbers that image models take, with the settings that come with a model. It
+  changes sizes exactly as Pillow 13 does.
+- Package `onnx` runs 8-bit models. They need about a quarter of the memory, but are not faster.
+- Package `onnx` runs YOLOv4, with the operators `LeakyRelu`, `Exp`, `Log` and `Mish`.
+
 ## v0.2.0 (2026-12-27)
 
 gonet now also runs language and image models that were trained elsewhere. Code for v0.1.0 works without changes.

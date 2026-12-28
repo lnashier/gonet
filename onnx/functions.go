@@ -64,6 +64,18 @@ func sigmoidList(dst, src []float32) {
 	}
 }
 
+// mishList writes x * tanh(ln(1 + e^x)) for each value to dst.
+func mishList(dst, src []float32) {
+	if useVectors {
+		padded(dst, src, mishVector)
+		return
+	}
+	for i, v := range src {
+		x := float64(v)
+		dst[i] = float32(x * math.Tanh(max(x, 0)+math.Log1p(math.Exp(-math.Abs(x)))))
+	}
+}
+
 // softmaxList writes the softmax of a list to dst.
 func softmaxList(dst, src []float32) {
 	largest := largestOf(src)

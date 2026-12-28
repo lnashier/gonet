@@ -347,8 +347,10 @@ take about twice as long; see [the comparison](examples/embeddings/README.md#res
   works for BERT and most of its relatives. Models that split text in another way, such as RoBERTa and multilingual-e5,
   return `ErrUnsupported`.
 - **Other models** work if they use only the operators that the package has. If not, `LoadFile` returns `ErrUnsupported`
-  with the names of those that are missing. Models with 8-bit or 16-bit numbers, or with weights in a second file, are not
-  supported.
+  with the names of those that are missing. Models with 16-bit numbers, or with weights in a second file, are not supported.
+- **8-bit models** need about a quarter of the memory: 21 MB instead of 86 MB for all-MiniLM-L6-v2. They are not faster in
+  gonet: that model takes 46 ms instead of 38 ms for 128 word parts on one core, and `onnxruntime` only 15 ms. The results
+  are less precise, whatever runs them.
 - **Memory:** a model takes about as much as its file. While it is loaded, it briefly needs more: 204 MB for a file of
   90 MB.
 - **Files you don't trust:** a damaged file gives an error, but a model can ask for a lot of memory and time. Load only
@@ -358,15 +360,29 @@ To train a simple network from an ONNX file further, [import it](#exchange-model
 
 ## Run image models
 
-`gonet/onnx` also runs models that recognize, compare or find things in images:
+`gonet/onnx` also runs models that recognize, compare or find things in images, and `gonet/pixels` turns photos into the
+numbers that they take. Many models on Hugging Face include the two files that you need:
 
 ```go
+settings, err := pixels.LoadFile("preprocessor_config.json")
+if err != nil {
+	return err
+}
 model, err := onnx.LoadFile("model.onnx")
 if err != nil {
 	return err
 }
+
+photo, err := pixels.DecodeFile("photo.jpg")
+if err != nil {
+	return err
+}
+batch, err := settings.Prepare(photo)
+if err != nil {
+	return err
+}
 outputs, err := model.Run(ctx, map[string]onnx.Tensor{
-	"pixel_values": onnx.Floats(pixels, 1, 3, 224, 224), // one image, 3 colors, height, width
+	"pixel_values": onnx.Floats(batch.Values, batch.Shape...),
 })
 ```
 
@@ -374,10 +390,12 @@ We tested MobileNetV4, EfficientNet-Lite4, ResNet-50, YOLOS, DINOv2 and ViT. The
 core of an Apple M1 Max, they take between 14% less and 16% more time; MobileNetV4 needs 9 ms for a photo. On eight cores, they
 take 1.1 to 2.8 times as long; see [the comparison](examples/photos/README.md#results).
 
-- **Photos to numbers:** models take the colors as numbers, prepared as in training. The
-  [photo example](examples/photos/README.md) reads files and does this for MobileNetV4. You can copy it.
-- **Finding objects:** we also tested DETR and YOLOv8. The results match, and they take about 1.2 times as long on one core,
-  and up to 1.4 times on eight.
+- **Photos to numbers:** `pixels` changes the size of photos exactly as Pillow does, the library that most models were
+  trained with, and turns photos from phones upright. It reads the settings of models like ResNet, ViT, CLIP and DINOv2.
+  Those that take photos of any size, such as DETR, return `ErrUnsupported`. Fill in `pixels.Settings` for models without
+  a file.
+- **Finding objects:** we also tested DETR, YOLOv8 and YOLOv4. The results match, and they take 1.0 to 1.2 times as long on
+  one core, and up to 1.4 times on eight.
 - **Other models** work if they use only the operators that the package has. `LoadFile` names those that are missing. 3D
   images are not supported.
 

@@ -11,16 +11,18 @@ import (
 // can see have no buffer, so nothing overwrites them.
 type buffer struct {
 	values []float32
-	uses   int  // how many values of the model have it
-	free   bool // the step that runs now may overwrite it; see reuse
+	bytes  []uint8 // instead of values, for 8-bit integers
+	uses   int     // how many values of the model have it
+	free   bool    // the step that runs now may overwrite it; see reuse
 }
 
 // smallBuffer is the size, in values, below which reusing memory is not worth
 // it.
 const smallBuffer = 1 << 8
 
-// unused has buffers of 1<<i values at position i.
-var unused [64]sync.Pool
+// unused has buffers of 1<<i values at position i, and unusedBytes those of
+// bytes.
+var unused, unusedBytes [64]sync.Pool
 
 // newFloats returns a tensor with any values. The size of the shape must be
 // valid.
@@ -37,6 +39,23 @@ func newFloats(shape []int) *Tensor {
 		b = &buffer{values: make([]float32, 1<<class)}
 	}
 	t.buffer, t.floats = b, b.values[:size:size]
+	return t
+}
+
+// newBytes is newFloats for 8-bit integers.
+func newBytes(shape []int, k kind) *Tensor {
+	t := &Tensor{shape: shape, kind: k}
+	size := product(shape)
+	if size < smallBuffer {
+		t.bytes = make([]uint8, size)
+		return t
+	}
+	class := bits.Len(uint(size - 1))
+	b, ok := unusedBytes[class].Get().(*buffer)
+	if !ok {
+		b = &buffer{bytes: make([]uint8, 1<<class)}
+	}
+	t.buffer, t.bytes = b, b.bytes[:size:size]
 	return t
 }
 
@@ -63,6 +82,22 @@ func (b *buffer) remove() {
 		return
 	}
 	if b.uses--; b.uses == 0 {
-		unused[bits.Len(uint(len(b.values)-1))].Put(b)
+		b.recycle()
+	}
+}
+
+func (b *buffer) recycle() {
+	if b.bytes != nil {
+		unusedBytes[bits.Len(uint(len(b.bytes)-1))].Put(b)
+		return
+	}
+	unused[bits.Len(uint(len(b.values)-1))].Put(b)
+}
+
+// release gives back the memory of a tensor that a step made for itself. Nothing
+// else may have it.
+func (t *Tensor) release() {
+	if t.buffer != nil {
+		t.buffer.recycle()
 	}
 }

@@ -515,6 +515,20 @@ func (t *Tensor) Float32s() ([]float32, error) {
 	return values, err
 }
 
+// Bytes returns the values of a tensor of type Uint8 or Int8, 8 bits each.
+func (t *Tensor) Bytes() ([]uint8, error) {
+	size, err := t.Size()
+	if err != nil {
+		return nil, err
+	}
+	if t.Kind != Uint8 && t.Kind != Int8 {
+		return nil, errors.New("the values are not 8-bit integers")
+	}
+	values := make([]uint8, size)
+	err = t.convert(nil, func(i int, v int64) { values[i] = uint8(v) })
+	return values, err
+}
+
 // Int64s returns the values as integers. The tensor must not hold
 // floating-point numbers.
 func (t *Tensor) Int64s() ([]int64, error) {

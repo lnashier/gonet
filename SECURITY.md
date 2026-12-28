@@ -18,7 +18,7 @@ We fix security problems in the newest version only.
 - **Input data:** `Predict` and `PredictRecord` return an error for invalid values, so you can pass them data from
   outside. Limit the size of requests in your service.
 - **Texts and images:** `wordpiece` accepts any text, and treats markers such as `[SEP]` as ordinary characters, so users
-  cannot change how a model reads a text. The limit for `Encode` keeps long texts from taking long in the model. Check the
-  size of an image before you decode it.
+  cannot change how a model reads a text. The limit for `Encode` keeps long texts from taking long in the model. `Decode`
+  in package `pixels` refuses images with more than 100 million points, before it reads them.
 - **Model files can reveal training data.** An encoder stores the names of all categories it has seen. Do not use columns
   such as names or email addresses.

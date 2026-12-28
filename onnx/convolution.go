@@ -154,7 +154,7 @@ func cutFilters(filters *Tensor, groups int) (*strips, error) {
 	if saturated(n, tileRows, groups, depth) > maxValues {
 		return nil, fmt.Errorf("%w: filters of shape %v in %d groups are too large", gonet.ErrShape, filters.shape, groups)
 	}
-	s := &strips{make([]float32, n*tileRows*groups*depth), depth}
+	s := &strips{values: make([]float32, n*tileRows*groups*depth), depth: depth}
 	size := depth * tileRows
 	cpu.Parallel(cpu.Cores(n*groups, len(s.values), minWork), n*groups, func(from, to int) {
 		for i := from; i < to; i++ {

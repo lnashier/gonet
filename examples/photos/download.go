@@ -25,6 +25,7 @@ func model(path, sum string) []file { return []file{{"model.onnx", path, sum}} }
 var downloads = []download{
 	{"mobilenetv4", "onnx-community/mobilenetv4_conv_small.e2400_r224_in1k/resolve/3ba07f12712fa58fd6b3d661f9909c9e332c5005", 15, []file{
 		{"model.onnx", "onnx/model.onnx", "ca5b8dbf490f54e83c5d72f787821565447ea94347935f6b834cf0a4af0e8d37"},
+		{"preprocessor_config.json", "preprocessor_config.json", "21bb2bccbd790ded22ca9ac77758578bae4d90d8fc578a612097bd38e9d40b2f"},
 		{"config.json", "config.json", "ae99506e66f8e19bc73809e5b4c3ae31fc7c2bca53752dc7cb89c1e47831a335"},
 	}},
 	{"efficientnet", "onnxmodelzoo/efficientnet-lite4-11/resolve/71b3b982b19034d26f84e5a13eff7b08793cd631", 52,

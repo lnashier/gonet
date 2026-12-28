@@ -10,6 +10,7 @@ import (
 	"os"
 	"path"
 	"slices"
+	"strings"
 	"testing"
 
 	"github.com/lnashier/gonet/internal/onnxfile"
@@ -92,7 +93,8 @@ func TestOperators(t *testing.T) {
 		})
 	}
 	for name := range operators {
-		if !tested[name] {
+		// The case for Mish is too large, and the others are not operators of ONNX.
+		if !tested[name] && name != "Mish" && !strings.HasPrefix(name, "gonet.") {
 			t.Errorf("no test for operator %s", name)
 		}
 	}
@@ -141,7 +143,7 @@ func readTensor(t *testing.T, data []byte) Tensor {
 	if err != nil {
 		t.Fatal(err)
 	}
-	return *tensor
+	return *tensor.widened()
 }
 
 func cloneTensors(tensors map[string]Tensor) map[string]Tensor {

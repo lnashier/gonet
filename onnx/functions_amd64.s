@@ -135,3 +135,40 @@ loop:
 	JNZ  loop
 	VZEROUPPER
 	RET
+
+// func mishVector(dst, src *float32, n int)
+TEXT ·mishVector(SB), NOSPLIT, $0-24
+	MOVQ dst+0(FP), DI
+	MOVQ src+8(FP), SI
+	MOVQ n+16(FP), CX
+	CONSTANTS
+	VBROADCASTSS 36(R8), Y10
+	VPCMPEQD Y8, Y8, Y8
+	VPSLLD   $31, Y8, Y8 // only the sign
+	VADDPS   Y11, Y11, Y9 // 2
+
+loop:
+	// Y6 is x, and Y0 is e^-|x|.
+	VMOVUPS (SI), Y6
+	VORPS   Y8, Y6, Y0
+	VMAXPS  Y0, Y10, Y0 // keeps Y0 if it is not a number
+	EXP
+
+	// With e = Y0, tanh(ln(1 + e^x)) is Y2 / (Y2+Y3), where Y2 is 1 + 2e and Y3
+	// is 2e², or for a negative x, Y2 is e² + 2e and Y3 is 2.
+	VADDPS      Y0, Y0, Y1
+	VADDPS      Y11, Y1, Y2
+	VMULPS      Y0, Y1, Y3
+	VFMADD231PS Y0, Y0, Y1
+	VBLENDVPS   Y6, Y1, Y2, Y2
+	VBLENDVPS   Y6, Y9, Y3, Y3
+	VADDPS      Y2, Y3, Y3
+	VDIVPS      Y3, Y2, Y2
+	VMULPS      Y6, Y2, Y0
+	VMOVUPS     Y0, (DI)
+	ADDQ $32, SI
+	ADDQ $32, DI
+	SUBQ $8, CX
+	JNZ  loop
+	VZEROUPPER
+	RET

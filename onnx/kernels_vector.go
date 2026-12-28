@@ -34,3 +34,8 @@ func limitVector(dst, x *float32, n int, low, high float32)
 //
 //go:noescape
 func sigmoidVector(dst, src *float32, n int)
+
+// mishVector is mishList for n values, a positive multiple of lanes.
+//
+//go:noescape
+func mishVector(dst, src *float32, n int)
