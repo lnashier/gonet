@@ -2,8 +2,14 @@
 
 package onnx
 
+const lanes = 4 // how many values a vector register holds
+
 const tileRows, tileColumns = 8, 12
 
 const useVectors = false
 
 func multiplyTileVector(*float32, int, *float32, *float32, int) { panic("not available") }
+
+func expVector(dst, src *float32, n int, offset float32) float32 { panic("not available") }
+
+func geluVector(dst, src *float32, n int) { panic("not available") }

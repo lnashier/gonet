@@ -12,10 +12,11 @@ import (
 )
 
 // The least number of values that are worth another core: for simple operations
-// such as adding, and for functions such as the exponential.
+// such as adding, for functions that have an assembly version, and for others.
 const (
-	minSimple   = 1 << 14
-	minFunction = 1 << 11
+	minSimple   = 1 << 16
+	minFunction = 1 << 14
+	minSlow     = 1 << 12
 )
 
 // operators has a function for each ONNX operator that this package supports. It
@@ -25,10 +26,10 @@ var operators map[string]func(n *onnxfile.Node, opset int) (operator, error)
 
 func init() {
 	operators = map[string]func(*onnxfile.Node, int) (operator, error){
-		"Add":                arithmetic(func(a, b float32) float32 { return a + b }, func(a, b int64) int64 { return a + b }),
-		"Sub":                arithmetic(func(a, b float32) float32 { return a - b }, func(a, b int64) int64 { return a - b }),
-		"Mul":                arithmetic(func(a, b float32) float32 { return a * b }, func(a, b int64) int64 { return a * b }),
-		"Div":                arithmetic(func(a, b float32) float32 { return a / b }, nil),
+		"Add":                arithmetic(addLists, func(a, b int64) int64 { return a + b }),
+		"Sub":                arithmetic(subtractLists, func(a, b int64) int64 { return a - b }),
+		"Mul":                arithmetic(multiplyLists, func(a, b int64) int64 { return a * b }),
+		"Div":                arithmetic(divideLists, nil),
 		"Pow":                simple(2, 2, power),
 		"Equal":              simple(2, 2, equal),
 		"Where":              simple(3, 3, where),
@@ -120,9 +121,9 @@ func each(f func(float64) float64) factory {
 		if err := want(x, floatKind); err != nil {
 			return nil, err
 		}
-		out := &Tensor{shape: x.shape, floats: make([]float32, len(x.floats))}
+		out := reuse(x)
 		n := len(x.floats)
-		cpu.Parallel(cpu.Cores(n, n, minFunction), n, func(from, to int) {
+		cpu.Parallel(cpu.Cores(n, n, minSlow), n, func(from, to int) {
 			for i, v := range x.floats[from:to] {
 				out.floats[from+i] = float32(f(float64(v)))
 			}
@@ -132,18 +133,26 @@ func each(f func(float64) float64) factory {
 }
 
 func gelu(n *onnxfile.Node, opset int) (operator, error) {
-	f := func(x float64) float64 { return x * math.Erfc(-x/math.Sqrt2) / 2 }
 	if a := n.Attributes["approximate"]; a != nil && a.Text == "tanh" {
-		f = func(x float64) float64 {
+		return each(func(x float64) float64 {
 			return x * (1 + math.Tanh(math.Sqrt(2/math.Pi)*(x+0.044715*x*x*x))) / 2
-		}
+		})(n, opset)
 	}
-	return each(f)(n, opset)
+	return checked(1, 1, func(in []*Tensor) (*Tensor, error) {
+		x := in[0]
+		if err := want(x, floatKind); err != nil {
+			return nil, err
+		}
+		out := reuse(x)
+		n := len(x.floats)
+		cpu.Parallel(cpu.Cores(n, n, minFunction), n, func(from, to int) { geluList(out.floats[from:to], x.floats[from:to]) })
+		return out, nil
+	}), nil
 }
 
 // arithmetic returns the factory of an operator on two tensors of the same
 // kind. Without a function for integers, it divides them.
-func arithmetic(floats func(a, b float32) float32, ints func(a, b int64) int64) factory {
+func arithmetic(floats func(dst, a, b []float32), ints func(a, b int64) int64) factory {
 	return simple(2, 2, func(in []*Tensor) (*Tensor, error) {
 		a, b := in[0], in[1]
 		if a.kind != b.kind || a.kind == boolKind {
@@ -153,13 +162,25 @@ func arithmetic(floats func(a, b float32) float32, ints func(a, b int64) int64) 
 		if err != nil {
 			return nil, err
 		}
+		if a.kind == floatKind {
+			var out *Tensor
+			switch {
+			case slices.Equal(a.shape, p.shape) && a.buffer != nil && a.buffer.free:
+				out = reuse(a)
+			case slices.Equal(b.shape, p.shape):
+				out = reuse(b)
+			default:
+				if _, err := sizeOf(p.shape); err != nil {
+					return nil, err
+				}
+				out = newFloats(p.shape)
+			}
+			combineLists(p, out.floats, a.floats, b.floats, floats)
+			return out, nil
+		}
 		out, err := newTensor(a.kind, p.shape)
 		if err != nil {
 			return nil, err
-		}
-		if a.kind == floatKind {
-			combine(p, out.floats, a.floats, b.floats, floats)
-			return out, nil
 		}
 		f := ints
 		if f == nil {
@@ -293,27 +314,28 @@ func softmax(n *onnxfile.Node, opset int) (operator, error) {
 		if opset < 13 {
 			size, stride = size*stride, 1
 		}
-		out := &Tensor{shape: x.shape, floats: make([]float32, len(x.floats))}
+		out := reuse(x)
 		if len(x.floats) == 0 {
 			return out, nil
 		}
 		// Every list starts at one of the first stride values of a block.
 		lists := len(x.floats) / size
 		cpu.Parallel(cpu.Cores(lists, len(x.floats), minFunction), lists, func(from, to int) {
+			if stride == 1 {
+				for l := from; l < to; l++ {
+					softmaxList(out.floats[l*size:][:size], x.floats[l*size:][:size])
+				}
+				return
+			}
+			list := make([]float32, size)
 			for l := from; l < to; l++ {
 				first := l/stride*size*stride + l%stride
-				largest := float32(math.Inf(-1))
-				for i := range size {
-					largest = max(largest, x.floats[first+i*stride])
+				for i := range list {
+					list[i] = x.floats[first+i*stride]
 				}
-				sum := 0.0
-				for i := range size {
-					v := math.Exp(float64(x.floats[first+i*stride] - largest))
-					out.floats[first+i*stride] = float32(v)
-					sum += v
-				}
-				for i := range size {
-					out.floats[first+i*stride] = float32(float64(out.floats[first+i*stride]) / sum)
+				softmaxList(list, list)
+				for i, v := range list {
+					out.floats[first+i*stride] = v
 				}
 			}
 		})
@@ -417,35 +439,34 @@ func layerNormalization(n *onnxfile.Node, opset int) (operator, error) {
 		if err != nil {
 			return nil, err
 		}
-		out := &Tensor{shape: x.shape, floats: make([]float32, len(x.floats))}
+		out := reuse(x)
 		n := len(means.floats)
 		if len(x.floats) == 0 {
 			n = 0
 		}
+		// Usually, scale and offset have one value for each of a block.
+		simple := slices.Equal(scale.shape, x.shape[a:]) && (offset == nil || slices.Equal(offset.shape, x.shape[a:]))
 		cpu.Parallel(cpu.Cores(n, len(x.floats), minSimple), n, func(first, last int) {
 			for i := first; i < last; i++ {
-				from, to := x.floats[i*size:][:size], out.floats[i*size:][:size]
-				mean, variance := 0.0, 0.0
-				for _, v := range from {
-					mean += float64(v)
-				}
-				mean /= float64(size)
-				for _, v := range from {
-					variance += (float64(v) - mean) * (float64(v) - mean)
-				}
-				factor := 1 / math.Sqrt(variance/float64(size)+epsilon)
-				for j, v := range from {
-					to[j] = float32((float64(v) - mean) * factor)
-				}
+				to := out.floats[i*size:][:size]
+				mean, factor := normalizeList(to, x.floats[i*size:][:size], epsilon)
 				means.floats[i], factors.floats[i] = float32(mean), float32(factor)
+				if simple {
+					multiplyLists(to, to, scale.floats)
+					if offset != nil {
+						addLists(to, to, offset.floats)
+					}
+				}
 			}
 		})
-		if out, err = into(out, scale, func(a, b float32) float32 { return a * b }); err != nil {
-			return nil, err
-		}
-		if offset != nil {
-			if out, err = into(out, offset, func(a, b float32) float32 { return a + b }); err != nil {
+		if !simple {
+			if out, err = into(out, scale, func(a, b float32) float32 { return a * b }); err != nil {
 				return nil, err
+			}
+			if offset != nil {
+				if out, err = into(out, offset, func(a, b float32) float32 { return a + b }); err != nil {
+					return nil, err
+				}
 			}
 		}
 		return []*Tensor{out, means, factors}, nil

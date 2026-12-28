@@ -21,6 +21,7 @@ type Tensor struct {
 	floats []float32
 	ints   []int64 // also for bools, as 0 and 1
 
+	buffer   *buffer // of floats, or nil if their memory must not be reused
 	prepared *strips // instead of floats, for a weight matrix; see prepare
 }
 
@@ -109,13 +110,12 @@ func newTensor(k kind, shape []int) (*Tensor, error) {
 	if err != nil {
 		return nil, err
 	}
-	t := &Tensor{shape: slices.Clone(shape), kind: k}
 	if k == floatKind {
-		t.floats = make([]float32, size)
-	} else {
-		t.ints = make([]int64, size)
+		t := newFloats(slices.Clone(shape))
+		clear(t.floats)
+		return t, nil
 	}
-	return t, nil
+	return &Tensor{shape: slices.Clone(shape), kind: k, ints: make([]int64, size)}, nil
 }
 
 // withShape returns a tensor with the same data in another shape, which must

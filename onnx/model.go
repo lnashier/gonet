@@ -49,7 +49,7 @@ type step struct {
 }
 
 // operator computes the outputs of a step. An input that is left out is nil. It
-// must not change its inputs, but may return them.
+// must not change its inputs, but may return them. For the exception, see reuse.
 type operator func(inputs []*Tensor) ([]*Tensor, error)
 
 // Load reads an ONNX model and prepares it. It returns gonet.ErrModel if the file
@@ -97,7 +97,15 @@ func newModel(data []byte) (*Model, error) {
 		return nil, err
 	}
 
+	simplify(file)
+
 	m := &Model{constants: map[int]*Tensor{}}
+	foldLeft := 1 << 16 // values that fold may compute
+	for _, c := range file.Constants {
+		if size, err := c.Size(); err == nil {
+			foldLeft += 2 * size
+		}
+	}
 	numbers := map[string]int{}
 	define := func(name string) int {
 		numbers[name] = m.values
@@ -126,6 +134,7 @@ func newModel(data []byte) (*Model, error) {
 		m.inputs = append(m.inputs, newValue(in))
 		m.inputAt = append(m.inputAt, define(in.Name))
 	}
+	var nodes []*onnxfile.Node // one for each step
 	for _, n := range file.Nodes {
 		run, err := operators[n.Operator](n, file.Opset)
 		if err != nil {
@@ -148,7 +157,16 @@ func newModel(data []byte) (*Model, error) {
 			}
 			s.outputs = append(s.outputs, i)
 		}
-		m.steps = append(m.steps, s)
+		if results := m.fold(n, s, &foldLeft); results != nil {
+			for j, i := range s.outputs {
+				if i >= 0 {
+					results[j].buffer = nil
+					m.constants[i] = results[j]
+				}
+			}
+			continue
+		}
+		m.steps, nodes = append(m.steps, s), append(nodes, n)
 	}
 	for _, out := range file.Outputs {
 		i, err := find(out.Name)
@@ -158,7 +176,7 @@ func newModel(data []byte) (*Model, error) {
 		m.outputs = append(m.outputs, newValue(out))
 		m.outputAt = append(m.outputAt, i)
 	}
-	m.prepareWeights(file.Nodes)
+	m.prepareWeights(nodes)
 	m.findLastUses()
 	return m, nil
 }
@@ -287,6 +305,7 @@ func (m *Model) Run(inputs map[string]Tensor) (map[string]Tensor, error) {
 		if err := in.accepts(t); err != nil {
 			return nil, fmt.Errorf("onnx: input %q: %w", in.Name, err)
 		}
+		t.buffer = nil
 		values[m.inputAt[i]] = &t
 	}
 	if len(inputs) > len(m.inputs) {
@@ -307,6 +326,12 @@ func (m *Model) Run(inputs map[string]Tensor) (map[string]Tensor, error) {
 				args = append(args, values[i])
 			}
 		}
+		for _, i := range s.last {
+			// Nothing else needs the value, and the step takes it only once.
+			if t := values[i]; t != nil && t.buffer != nil {
+				t.buffer.free = t.buffer.uses == 1 && !s.repeats(i)
+			}
+		}
 		results, err := s.run(args)
 		if err != nil {
 			return nil, fmt.Errorf("onnx: %s: %w", s.name, err)
@@ -319,17 +344,35 @@ func (m *Model) Run(inputs map[string]Tensor) (map[string]Tensor, error) {
 				return nil, fmt.Errorf("onnx: %s: %w: output %d", s.name, gonet.ErrUnsupported, j)
 			}
 			values[i] = results[j]
+			results[j].buffer.add()
 		}
 		for _, i := range s.last {
-			values[i] = nil // so that its memory can be reused
+			if t := values[i]; t.buffer != nil {
+				t.buffer.free = false
+				t.buffer.remove()
+			}
+			values[i] = nil
 		}
 	}
 
 	outputs := make(map[string]Tensor, len(m.outputs))
 	for i, out := range m.outputs {
-		outputs[out.Name] = *values[m.outputAt[i]]
+		t := *values[m.outputAt[i]]
+		t.buffer = nil
+		outputs[out.Name] = t
 	}
 	return outputs, nil
+}
+
+// repeats reports whether the step takes a value more than once.
+func (s step) repeats(value int) bool {
+	count := 0
+	for _, i := range s.inputs {
+		if i == value {
+			count++
+		}
+	}
+	return count > 1
 }
 
 // accepts returns an error if t does not have the kind and shape of the input.

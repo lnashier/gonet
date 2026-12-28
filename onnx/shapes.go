@@ -100,17 +100,76 @@ func (p pairing) last() (size, stepA, stepB int) {
 	return p.shape[i], p.stepsA[i], p.stepsB[i]
 }
 
+// merged returns the same pairs with as few dimensions as possible.
+func (p pairing) merged() pairing {
+	var m pairing
+	for i := len(p.shape) - 1; i >= 0; i-- {
+		size, stepA, stepB := p.shape[i], p.stepsA[i], p.stepsB[i]
+		if size == 1 {
+			continue
+		}
+		if len(m.shape) > 0 && stepA == m.shape[0]*m.stepsA[0] && stepB == m.shape[0]*m.stepsB[0] {
+			m.shape[0] *= size
+			continue
+		}
+		m.shape, m.stepsA, m.stepsB = slices.Insert(m.shape, 0, size), slices.Insert(m.stepsA, 0, stepA), slices.Insert(m.stepsB, 0, stepB)
+	}
+	return m
+}
+
+// share calls f for lists of n values that together cover all, from several
+// cores if each has at least least values. The steps between the values in both
+// tensors are those of last.
+func (p pairing) share(least int, f func(out, a, b, n int)) {
+	size, stepA, stepB := p.last()
+	rows := p.count()
+	if rows == 1 {
+		cpu.Parallel(cpu.Cores(size, size, least), size, func(from, to int) { f(from, from*stepA, from*stepB, to-from) })
+		return
+	}
+	cpu.Parallel(cpu.Cores(rows, rows*size, least), rows, func(from, to int) {
+		p.rows(from, to, func(o, a, b int) { f(o, a, b, size) })
+	})
+}
+
 // combine writes f of each pair of values to out. It calls f from several cores
 // at once if there are many values.
 func combine[T, R any](p pairing, out []R, a, b []T, f func(a, b T) R) {
+	p = p.merged()
+	_, stepA, stepB := p.last()
+	p.share(minSimple, func(o, i, j, n int) {
+		for k := range out[o : o+n] {
+			out[o+k] = f(a[i+k*stepA], b[j+k*stepB])
+		}
+	})
+}
+
+// combineLists is combine for a function that takes lists, such as addLists.
+func combineLists(p pairing, out, a, b []float32, f func(dst, a, b []float32)) {
+	p = p.merged()
 	size, stepA, stepB := p.last()
-	n := p.count()
-	cpu.Parallel(cpu.Cores(n, len(out), minSimple), n, func(from, to int) {
-		p.rows(from, to, func(o, i, j int) {
-			for k := range out[o : o+size] {
-				out[o+k] = f(a[i+k*stepA], b[j+k*stepB])
+	p.share(minSimple, func(o, i, j, n int) {
+		if size == 1 || stepA == 1 && stepB == 1 {
+			f(out[o:o+n], a[i:i+n], b[j:j+n])
+			return
+		}
+		// One value goes with all of a list, so repeat it.
+		var same [256]float32
+		value := a[i]
+		if stepB == 0 {
+			value = b[j]
+		}
+		for k := range same[:min(n, len(same))] {
+			same[k] = value
+		}
+		for k := 0; k < n; k += len(same) {
+			part := min(n-k, len(same))
+			if stepB == 0 {
+				f(out[o+k:][:part], a[i+k:][:part], same[:part])
+			} else {
+				f(out[o+k:][:part], same[:part], b[j+k:][:part])
 			}
-		})
+		}
 	})
 }
 
@@ -377,18 +436,23 @@ func permute(t *Tensor, order []int) *Tensor {
 		p.shape[i] = t.shape[from]
 		p.stepsA[i] = product(t.shape[from+1:])
 	}
-	out := &Tensor{shape: p.shape, kind: t.kind}
-	size, step, _ := p.last()
+	shape := p.shape
+	p = p.merged()
+	_, step, _ := p.last()
 	if t.kind == floatKind {
-		out.floats = make([]float32, len(t.floats))
-		p.rows(0, p.count(), func(o, a, _ int) {
-			for i := range out.floats[o : o+size] {
+		out := newFloats(shape)
+		p.share(minSimple, func(o, a, _, n int) {
+			if step == 1 {
+				copy(out.floats[o:o+n], t.floats[a:])
+				return
+			}
+			for i := range out.floats[o : o+n] {
 				out.floats[o+i] = t.floats[a+i*step]
 			}
 		})
 		return out
 	}
-	out.ints = make([]int64, len(t.ints))
+	out := &Tensor{shape: shape, kind: t.kind, ints: make([]int64, len(t.ints))}
 	p.each(func(o, a, _ int) { out.ints[o] = t.ints[a] })
 	return out
 }

@@ -6,3 +6,15 @@ package onnx
 //
 //go:noescape
 func multiplyTileVector(dst *float32, stride int, a, b *float32, depth int)
+
+// expVector writes e^(x-offset) for each of n values to dst, which may be src,
+// and returns their sum. n must be a positive multiple of lanes, and no value
+// may be larger than offset.
+//
+//go:noescape
+func expVector(dst, src *float32, n int, offset float32) (sum float32)
+
+// geluVector is geluList for n values, a positive multiple of lanes.
+//
+//go:noescape
+func geluVector(dst, src *float32, n int)

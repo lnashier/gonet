@@ -11,8 +11,8 @@ This file lists the changes that matter to users of gonet. Until v1.0, a new min
 - Activations `LeakyReLU`, `ELU`, `GELU` and `SiLU`. Models that use them are saved as version 4 of the file format, which
   v0.1.0 cannot read.
 - `Network.WithOutput` adds the last activation that many PyTorch models leave out.
-- Package `onnx` runs language models of BERT size from ONNX files. The results match `onnxruntime`. It uses
-  vector instructions and several cores for matrices, but is not as fast as `onnxruntime` yet.
+- Package `onnx` runs language models of BERT size from ONNX files. The results match `onnxruntime`. On an
+  Apple M1 Max, all-MiniLM-L6-v2 takes 39 ms for a text of 128 word parts on one core, and 14 ms on eight.
 - `ErrUnsupported`, for ONNX models that gonet cannot represent.
 
 ### Changed

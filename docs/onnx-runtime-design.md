@@ -69,14 +69,14 @@ Errors work as in `gonet`: wrong inputs return an error, and nothing panics.
 
 1. **Read** the file with the reader that `ImportONNX` already has. It moves to an internal package that both use.
 2. **Simplify.** Most of the 588 to 1,266 steps in these files only compute shapes or wrap constants. We compute what is
-   constant once, and turn groups of steps into one: layer normalization, GELU and attention.
+   constant once, and turn groups of steps into one: layer normalization and GELU.
 3. **Prepare weights.** Each weight matrix is rearranged once for the matrix loops. In the prototype, this and reusing
    memory cut the time on eight cores by 15 to 36%.
 4. **Run** the remaining steps in order. The large ones share their work between cores.
 
 **Matrix loops** use 32-bit numbers, unlike those in `gonet`. We write them in assembly for ARM64 and for x86-64 with AVX2
-and FMA, with ordinary Go as the fallback. `Softmax`, GELU and layer normalization get vector versions as well: they are
-why the prototype was furthest behind on the smallest model.
+and FMA, with ordinary Go as the fallback. `Softmax` and GELU get vector versions as well: they are why the prototype was
+furthest behind on the smallest model.
 
 **Same results on any number of cores,** as in `gonet`. Between processor types, the last digits can differ. FMA rounds
 differently from ordinary Go, and it is too much faster to give up here.
@@ -114,9 +114,10 @@ Each step is a separate change with its own tests.
    all-MiniLM-L6-v2 gives the same results as `onnxruntime` within 0.00004. A text of 256 word parts takes 1.2 s. The other
    three models are not tested yet.
 3. **Done:** matrix loops in assembly, prepared weights and several cores. With all-MiniLM-L6-v2 on an Apple M1 Max, a text
-   of 128 word parts takes 96 ms on one core and 35 ms on eight. A text of 256 takes 225 ms and 61 ms. Matrices are now
-   only about a quarter of the time on one core; the smaller operations are the rest.
-4. Simplification, vector versions of the smaller operations, and reusing memory between them.
+   of 128 word parts takes 96 ms on one core and 35 ms on eight. A text of 256 takes 225 ms and 61 ms.
+4. **Done:** simplification, vector versions of the exponential and GELU, and reusing memory between steps. The same texts
+   take 39 ms and 14 ms, and 86 ms and 27 ms. A run allocates 1 MB instead of 84 MB for 128 word parts. Matrices are now
+   about 70% of the time on one core. We did not merge the steps of attention, because little time is left in them.
 5. Comparison with `onnxruntime`, an example that searches texts, and documentation.
 
 ## Decisions
