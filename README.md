@@ -304,18 +304,28 @@ subtract a fixed start time before you train.
 
 ## Run language models
 
-The package `gonet/onnx` runs language models of BERT size in pure Go. Use them to search texts by meaning, find similar
-ones or sort them into categories. You need the model as an ONNX file; many models on Hugging Face include one:
+Two packages run language models of BERT size in pure Go: `gonet/wordpiece` turns text into numbers, and `gonet/onnx` runs
+the model. Use them to search texts by meaning, find similar ones or sort them into categories. You need two files, which
+many models on Hugging Face include: `model.onnx` and `tokenizer.json`.
 
 ```go
+words, err := wordpiece.LoadFile("tokenizer.json")
+if err != nil {
+	return err
+}
 model, err := onnx.LoadFile("model.onnx")
 if err != nil {
 	return err
 }
+
+batch, err := words.Encode(256, "How do I reset my password?", "Where is my parcel?")
+if err != nil {
+	return err
+}
 outputs, err := model.Run(map[string]onnx.Tensor{
-	"input_ids":      onnx.Ints(ids, 1, len(ids)), // one text
-	"attention_mask": onnx.Ints(mask, 1, len(ids)),
-	"token_type_ids": onnx.Ints(types, 1, len(ids)),
+	"input_ids":      onnx.Ints(batch.IDs, batch.Shape...),
+	"attention_mask": onnx.Ints(batch.Mask, batch.Shape...),
+	"token_type_ids": onnx.Ints(batch.Types, batch.Shape...),
 })
 if err != nil {
 	return err
@@ -323,14 +333,18 @@ if err != nil {
 states := outputs["last_hidden_state"].Floats()
 ```
 
-`model.Inputs()` and `model.Outputs()` tell you the names. Any number of goroutines can use one model.
+`model.Inputs()` and `model.Outputs()` tell you the names. Any number of goroutines can use one model
+and one tokenizer.
 
 We tested all-MiniLM-L6-v2, bge-small-en-v1.5, DistilBERT and bert-base-uncased. Their results match `onnxruntime`, and
 on one core of an Apple M1 Max, they take 4% less to 11% more time for a text of 128 word parts. On eight cores, they
 take about twice as long; see [the comparison](examples/embeddings/README.md#results).
 
-- **Text to numbers:** models take the numbers of word parts, not text. The package does not convert text yet, but the
-  [text search example](examples/embeddings/README.md) has a small version for English that you can copy.
+- **The limit,** 256 above, is how many word parts of a text to read. Use the one that the model was trained with; its
+  description usually says. `batch.Cut` tells you which texts were longer.
+- **Text to numbers:** `wordpiece` gives the same numbers as the original, the `tokenizers` library, in all languages. It
+  works for BERT and most of its relatives. Models that split text in another way, such as RoBERTa and multilingual-e5,
+  return `ErrUnsupported`.
 - **Other models** work if they use only the operators that the package has. If not, `LoadFile` returns `ErrUnsupported`
   with the names of those that are missing. Models with 8-bit or 16-bit numbers, or with weights in a second file, are not
   supported.

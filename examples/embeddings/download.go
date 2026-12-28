@@ -14,25 +14,26 @@ import (
 
 // download is a model on Hugging Face, at a fixed revision.
 type download struct {
-	name, repository, file string
-	megabytes              int
-	sum                    string // SHA-256
+	name, repository string
+	megabytes        int
+	model, tokenizer file
 }
 
-const (
-	vocabulary    = "vocab.txt" // the same for all of them
-	vocabularySum = "07eced375cec144d27c900241f3e339478dec958f92fddbc551f295c992038a3"
-)
+type file struct{ path, sum string } // with the SHA-256
 
 var downloads = []download{
-	{"minilm", "sentence-transformers/all-MiniLM-L6-v2/resolve/1110a243fdf4706b3f48f1d95db1a4f5529b4d41", "onnx/model.onnx", 90,
-		"6fd5d72fe4589f189f8ebc006442dbb529bb7ce38f8082112682524616046452"},
-	{"bge", "BAAI/bge-small-en-v1.5/resolve/5c38ec7c405ec4b44b94cc5a9bb96e735b38267a", "onnx/model.onnx", 133,
-		"828e1496d7fabb79cfa4dcd84fa38625c0d3d21da474a00f08db0f559940cf35"},
-	{"distilbert", "distilbert/distilbert-base-uncased-finetuned-sst-2-english/resolve/714eb0fa89d2f80546fda750413ed43d93601a13", "onnx/model.onnx", 268,
-		"252cf7048af94a1599019fef35961b2bd3d6db13df0b0a4b032b92baeae31939"},
-	{"bert", "google-bert/bert-base-uncased/resolve/86b5e0934494bd15c9632b12f734a8a67f723594", "model.onnx", 532,
-		"44d7a2896d341c51fb1eba89aea3a590e6af0ce33e25481136f7eeecb62e5f7f"},
+	{"minilm", "sentence-transformers/all-MiniLM-L6-v2/resolve/1110a243fdf4706b3f48f1d95db1a4f5529b4d41", 90,
+		file{"onnx/model.onnx", "6fd5d72fe4589f189f8ebc006442dbb529bb7ce38f8082112682524616046452"},
+		file{"tokenizer.json", "be50c3628f2bf5bb5e3a7f17b1f74611b2561a3a27eeab05e5aa30f411572037"}},
+	{"bge", "BAAI/bge-small-en-v1.5/resolve/5c38ec7c405ec4b44b94cc5a9bb96e735b38267a", 133,
+		file{"onnx/model.onnx", "828e1496d7fabb79cfa4dcd84fa38625c0d3d21da474a00f08db0f559940cf35"},
+		file{"tokenizer.json", "d241a60d5e8f04cc1b2b3e9ef7a4921b27bf526d9f6050ab90f9267a1f9e5c66"}},
+	{"distilbert", "distilbert/distilbert-base-uncased-finetuned-sst-2-english/resolve/714eb0fa89d2f80546fda750413ed43d93601a13", 268,
+		file{"onnx/model.onnx", "252cf7048af94a1599019fef35961b2bd3d6db13df0b0a4b032b92baeae31939"},
+		file{"onnx/tokenizer.json", "d241a60d5e8f04cc1b2b3e9ef7a4921b27bf526d9f6050ab90f9267a1f9e5c66"}},
+	{"bert", "google-bert/bert-base-uncased/resolve/86b5e0934494bd15c9632b12f734a8a67f723594", 532,
+		file{"model.onnx", "44d7a2896d341c51fb1eba89aea3a590e6af0ce33e25481136f7eeecb62e5f7f"},
+		file{"tokenizer.json", "ce64fce797c24f68df90b40a3f74f579b336a493db14bd583fd520ea0d8c9a98"}},
 }
 
 func runDownload(args []string) error {
@@ -51,11 +52,10 @@ func runDownload(args []string) error {
 		}
 		fmt.Printf("%s, %d MB, to %s\n", d.name, d.megabytes, folder)
 		base := "https://huggingface.co/" + d.repository + "/"
-		if err := fetch(base+d.file, filepath.Join(folder, "model.onnx"), d.sum); err != nil {
-			return err
-		}
-		if err := fetch(base+vocabulary, filepath.Join(folder, vocabulary), vocabularySum); err != nil {
-			return err
+		for _, f := range []file{d.model, d.tokenizer} {
+			if err := fetch(base+f.path, filepath.Join(folder, filepath.Base(f.path)), f.sum); err != nil {
+				return err
+			}
 		}
 	}
 	return nil

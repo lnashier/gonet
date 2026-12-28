@@ -1,7 +1,8 @@
 # Text search example
 
 This example finds texts by meaning, not by shared words. A small language model turns each text into a list of numbers,
-and texts with a similar meaning get similar numbers. The model runs in Go, with gonet's `onnx` package.
+and texts with a similar meaning get similar numbers. The model runs in Go, with gonet's packages
+`wordpiece` and `onnx`.
 
 We also use the example to compare the package with `onnxruntime`, the most widely used program for such models.
 
@@ -32,12 +33,9 @@ and about 0 for unrelated ones.
 To search your own texts, put one on each line of a file and add `-texts file.txt` before the question. `-n 5` shows five
 matches.
 
-**For your own service,** copy `search.go` and `wordpiece.go`, and note:
+**For your own service,** copy `search.go`, and note:
 
 - Compute the numbers of your texts once and keep them. Only the question needs the model then.
-- `wordpiece.go` is a small version of the text conversion that BERT models use. We compared it with the original on
-  7,936 lines, and only Korean text and markers such as `[MASK]` gave different results. It keeps the accents of letters
-  outside the Latin alphabet, which the original removes in some languages.
 - The model reads the first 256 word parts of a text, which is about 200 words, and was trained on English.
 
 ## Results

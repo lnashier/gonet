@@ -12,6 +12,7 @@ import (
 	"time"
 
 	"github.com/lnashier/gonet/onnx"
+	"github.com/lnashier/gonet/wordpiece"
 )
 
 // maxParts is how many word parts all-MiniLM-L6-v2 was trained to read.
@@ -20,12 +21,12 @@ const maxParts = 256
 // encoder turns texts into lists of numbers, called vectors. Texts with a
 // similar meaning have similar vectors.
 type encoder struct {
-	words *wordPiece
+	words *wordpiece.Tokenizer
 	model *onnx.Model
 }
 
 func loadEncoder(folder string) (*encoder, error) {
-	words, err := loadWordPiece(filepath.Join(folder, "vocab.txt"))
+	words, err := wordpiece.LoadFile(filepath.Join(folder, "tokenizer.json"))
 	if err != nil {
 		return nil, err
 	}
@@ -38,15 +39,14 @@ func loadEncoder(folder string) (*encoder, error) {
 
 // encode returns the vector of a text, with a length of 1.
 func (e *encoder) encode(text string) ([]float32, error) {
-	ids := e.words.split(text, maxParts)
-	mask := make([]int64, len(ids)) // 1 for each part to read; 0 is for filling up a batch
-	for i := range mask {
-		mask[i] = 1
+	batch, err := e.words.Encode(maxParts, text)
+	if err != nil {
+		return nil, err
 	}
 	outputs, err := e.model.Run(map[string]onnx.Tensor{
-		"input_ids":      onnx.Ints(ids, 1, len(ids)),
-		"attention_mask": onnx.Ints(mask, 1, len(ids)),
-		"token_type_ids": onnx.Ints(make([]int64, len(ids)), 1, len(ids)),
+		"input_ids":      onnx.Ints(batch.IDs, batch.Shape...),
+		"attention_mask": onnx.Ints(batch.Mask, batch.Shape...),
+		"token_type_ids": onnx.Ints(batch.Types, batch.Shape...),
 	})
 	if err != nil {
 		return nil, err
@@ -54,7 +54,7 @@ func (e *encoder) encode(text string) ([]float32, error) {
 
 	// The model returns a vector for each part. Their average stands for the text.
 	states := outputs["last_hidden_state"].Floats()
-	vector := make([]float32, len(states)/len(ids))
+	vector := make([]float32, len(states)/len(batch.IDs))
 	for i, v := range states {
 		vector[i%len(vector)] += v
 	}

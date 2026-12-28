@@ -1,0 +1,96 @@
+# Running image models in pure Go
+
+Status: approved, not started.
+
+## Goal
+
+Run models that recognize, compare or find things in images, with the same `onnx` package and API as language models. No
+cgo and no dependencies.
+
+## What is missing
+
+The `onnx` package has 30 operators. We read which ones ten popular models use:
+
+| Model                 | Use                      | Size   | Missing operators                                              |
+|-----------------------|--------------------------|--------|----------------------------------------------------------------|
+| ViT base              | recognize                | 347 MB | `Conv`                                                         |
+| CLIP, image part      | compare images and texts | 352 MB | `Conv`                                                         |
+| ConvNeXt tiny         | recognize                | 115 MB | `Conv`                                                         |
+| MobileNetV4 small     | recognize                | 15 MB  | `Conv`, `GlobalAveragePool`, `Flatten`                         |
+| ResNet-50             | recognize                | 102 MB | `Conv`, `GlobalAveragePool`, `Flatten`, `MaxPool`              |
+| MobileNetV2           | recognize                | 14 MB  | `Conv`, `GlobalAveragePool`, `Clip`                            |
+| EfficientNet-Lite4    | recognize                | 52 MB  | `Conv`, `AveragePool`, `Clip`, `BatchNormalization`            |
+| DINOv2 small          | compare images           | 88 MB  | `Conv`, `Resize`                                               |
+| YOLOS tiny            | find objects             | 26 MB  | `Conv`, `Resize`                                               |
+| DETR with ResNet-50   | find objects             | 167 MB | `Conv`, `MaxPool`, `Flatten`, `Resize`, `CumSum`, `Sin`, `Cos`, `Tile` |
+
+- **`Conv` alone is enough for three of them.** ViT and CLIP are close relatives of the language models that already
+  run.
+- **Seven more operators,** all but one simple, bring it to nine: `MaxPool`, `AveragePool`, `GlobalAveragePool`,
+  `Flatten`, `Clip`, `BatchNormalization` and `Resize`.
+- **DETR** needs four more for a single model, so we leave it out at first.
+
+## The work: convolutions
+
+`Conv` slides small filters over an image. It comes in three forms in these models, and each needs its own way to be
+fast:
+
+| Form                                  | Where                                    | How                                                                    |
+|---------------------------------------|------------------------------------------|------------------------------------------------------------------------|
+| filters of 1 x 1 pixels               | most of ResNet, MobileNet, EfficientNet  | this is a matrix multiplication; the loops exist                       |
+| larger filters over all channels      | ResNet; the first step of every model    | copy the pixels under each filter into a matrix, then multiply         |
+| one filter per channel ("depthwise")  | MobileNet, EfficientNet, ConvNeXt        | new loops in assembly for ARM64 and x86-64: too little work per pixel for matrices |
+
+`Resize` is the other one that takes care: it has many settings that change the result slightly. We build the ones these
+models use, linear and cubic, and return `ErrUnsupported` for others.
+
+**Merging steps:** `Relu` and `Clip` after a convolution run while the values are still in the processor's cache, and
+`BatchNormalization` becomes part of the weights when the model loads.
+
+## What to expect
+
+Our prototype ran a network of ResNet-50's size, with random weights, on an Apple M1 Max:
+
+|             | Go     | `onnxruntime` |
+|-------------|--------|---------------|
+| One core    | 115 ms | 98 ms         |
+| Eight cores | 46 ms  | 21 ms         |
+
+**Goals:** at most 1.3 times the time of `onnxruntime` on one core and 2.5 times on eight. We have not measured the
+depthwise form yet. It decides how fast MobileNet and EfficientNet are, so step 3 starts with it.
+
+## Images to numbers
+
+Models take pixels as a tensor: resized to a fixed size, often 224 x 224, with colors scaled in a way that each model
+defines. Go's standard library reads JPEG and PNG, but does not resize. How an image is resized changes the results a
+little, so it should be done as in training.
+
+We suggest starting with this in an example, and moving it into the SDK once we know what the models have in common.
+
+## Not part of this
+
+- **Models with 8-bit or 16-bit numbers,** and GPUs.
+- **Training.**
+- **Drawing boxes** and other steps after the model, except in the example.
+
+## How we test
+
+- **Each operator** against the official ONNX test cases, as before. The test file must stay below 256 KB.
+- **Whole models** against `onnxruntime`, with real photos: MobileNetV4, ResNet-50, EfficientNet-Lite4, ViT, DINOv2 and
+  YOLOS. That is a temporary download of about 630 MB, never in git.
+- **Assembly** against ordinary Go, and the same result on any number of cores.
+- **Damaged files:** convolutions have many settings that can ask for huge results, so the fuzz test gets them too.
+
+## Build order
+
+1. `Conv` in all forms and the simple operators, correct but not fast. Seven of the ten models should run after this.
+2. `Resize`, for DINOv2 and YOLOS.
+3. Fast convolutions: prepared weights, several cores, depthwise loops in assembly, merged steps.
+4. Comparison with `onnxruntime`, an example that recognizes photos, documentation.
+
+This is about as much work as steps 2 to 5 for language models.
+
+## Decisions
+
+1. **The six models in the test list:** small and large, for recognizing, comparing and finding things.
+2. **Images to numbers** in the example first.
