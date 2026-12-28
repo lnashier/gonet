@@ -6,6 +6,8 @@ const lanes = 4 // how many values a vector register holds
 
 const tileRows, tileColumns = 8, 12
 
+const maxTileRows, maxTileColumns = tileRows, tileColumns
+
 const useVectors = false
 
 func multiplyTileVector(*float32, int, *float32, *float32, int) { panic("not available") }

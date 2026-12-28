@@ -177,6 +177,9 @@ func centeredMatrices(in []*Tensor) (a, b *Tensor, err error) {
 // scaledMatMul is a MatMulInteger together with the steps after it, which turn
 // the result into floating-point numbers and multiply it by the last input.
 func scaledMatMul(in []*Tensor) (*Tensor, error) {
+	if in[1].prepared != nil && in[1].prepared.dots != nil {
+		return multiplyDots(in)
+	}
 	a, b, err := centeredMatrices(in)
 	if err != nil {
 		return nil, err
@@ -294,7 +297,14 @@ func scaledConvolution(n *onnxfile.Node, opset int) (operator, error) {
 	if err != nil {
 		return nil, err
 	}
+	runDots, err := dotConvolution(n)
+	if err != nil {
+		return nil, err
+	}
 	return checked(5, 5, func(in []*Tensor) (*Tensor, error) {
+		if in[1].prepared != nil && in[1].prepared.dots != nil {
+			return runDots(in)
+		}
 		sums, err := run(in)
 		if err != nil {
 			return nil, err
@@ -465,8 +475,16 @@ func quantizeList(dst []uint8, x []float32, scale float32, zero int64, k kind) {
 		low, high = -128, 127
 	}
 	cpu.Parallel(cpu.Cores(len(x), len(x), minFunction), len(x), func(from, to int) {
-		dst := dst[from:to]
-		for i, v := range x[from:to] {
+		dst, x := dst[from:to], x[from:to]
+		if n := len(x) / 16 * 16; useQuantize && n > 0 {
+			if k == signedKind {
+				quantizeVector(&dst[0], &x[0], n, scale, int32(zero)+128, 0x80)
+			} else {
+				quantizeVector(&dst[0], &x[0], n, scale, int32(zero), 0)
+			}
+			dst, x = dst[n:], x[n:]
+		}
+		for i, v := range x {
 			// Half goes to the even number.
 			q := math.RoundToEven(float64(v/scale)) + float64(zero)
 			dst[i] = uint8(int32(min(max(q, low), high)))
@@ -504,14 +522,28 @@ func rangeOf(x []float32) (low, high float32) {
 	if len(x) == 0 {
 		return 0, 0
 	}
-	a, b := x[0], x[0]
-	c, d := a, b
-	for ; len(x) >= 2; x = x[2:] {
-		a, b = min(a, x[0]), max(b, x[0])
-		c, d = min(c, x[1]), max(d, x[1])
+	const size = 1 << 14
+	n := (len(x) + size - 1) / size
+	if n == 1 {
+		return rangeOfPart(x)
+	}
+	lows, highs := make([]float32, n), make([]float32, n)
+	cpu.Parallel(cpu.Cores(n, len(x), minFunction), n, func(from, to int) {
+		for i := from; i < to; i++ {
+			lows[i], highs[i] = rangeOfPart(x[i*size : min((i+1)*size, len(x))])
+		}
+	})
+	return slices.Min(lows), slices.Max(highs)
+}
+
+func rangeOfPart(x []float32) (low, high float32) {
+	low, high = x[0], x[0]
+	if n := len(x) / 16 * 16; useQuantize && n > 0 {
+		low, high = rangeVector(&x[0], n)
+		x = x[n:]
 	}
 	for _, v := range x {
-		a, b = min(a, v), max(b, v)
+		low, high = min(low, v), max(high, v)
 	}
-	return min(a, c), max(b, d)
+	return low, high
 }

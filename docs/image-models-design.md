@@ -110,7 +110,8 @@ We suggest starting with this in an example, and moving it into the SDK once we 
 - **One core:** 0.86 to 1.16 times the time of `onnxruntime`, better than our goal of 1.3.
 - **Eight cores:** 1.1 to 1.9 times for five models, within our goal of 2.5. MobileNetV4, the smallest one, takes 2.8 times as
   long, 5 ms instead of 2.
-- **x86-64** is tested, but we have not compared the speed with `onnxruntime` there.
+- **x86-64** is tested, but we have not compared the speed of image models with `onnxruntime` there. A language model takes
+  [2.3 times as long](../examples/embeddings/README.md#results) on one core.
 
 **Models that find objects,** compared later in the same way, with a photo of two people. Times are in milliseconds:
 
@@ -129,11 +130,14 @@ the number of cores.
 
 | Model                                 | Memory | gonet, 1 core | `onnxruntime`, 1 core | gonet, 8 cores | `onnxruntime`, 8 cores |
 |---------------------------------------|--------|---------------|-----------------------|----------------|------------------------|
-| all-MiniLM-L6-v2, 128 word parts      | 21 MB  | 46            | 15                    | 19             | 4                      |
-| MobileNetV4 small                     | 11 MB  | 16            | 8                     | 12             | 7                      |
+| all-MiniLM-L6-v2, 128 word parts      | 21 MB  | 17            | 15                    | 11             | 4                      |
+| MobileNetV4 small                     | 11 MB  | 9             | 8                     | 7              | 7                      |
 
-- **Why they are not faster:** weights stay bytes in memory, but the matrix loops still take 32-bit numbers. Processors have
-  instructions for bytes that `onnxruntime` uses. Loops for those would be the next step.
+- **Loops for bytes:** at first, gonet converted the weights to 32-bit numbers just before using them, and took 46 and 16 ms
+  on one core. Now it uses the instruction `SDOT`, which multiplies four pairs of bytes at once, on ARM64 processors that
+  have it. The results are the same to the last bit. We measured the new times with 8-bit versions that we made from the
+  normal models. The old loops take the same time for those as for the published ones.
+- **x86-64** still converts the weights. AVX-512 has a similar instruction, `VPDPBUSD`.
 - **Precision:** the matrix products are exact. Whole results of MiniLM still differ by up to 0.23 with values up to 6, because
   rounding to 8 bits turns tiny differences into larger ones. `onnxruntime` differs from itself by up to 0.43 when its
   optimizations are off. MobileNetV4 agrees within 0.00001.

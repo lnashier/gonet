@@ -339,7 +339,8 @@ When `ctx` is done, for example because a user has gone, `Run` stops early.
 
 We tested all-MiniLM-L6-v2, bge-small-en-v1.5, DistilBERT and bert-base-uncased. Their results match `onnxruntime`, and
 on one core of an Apple M1 Max, they take 4% less to 11% more time for a text of 128 word parts. On eight cores, they
-take about twice as long; see [the comparison](examples/embeddings/README.md#results).
+take about twice as long. On an x86-64 server, all-MiniLM-L6-v2 took 2.3 times as long on one core, before we added
+loops for AVX-512; see [the comparison](examples/embeddings/README.md#results).
 
 - **The limit,** 256 above, is how many word parts of a text to read. Use the one that the model was trained with; its
   description usually says. `batch.Cut` tells you which texts were longer.
@@ -348,9 +349,10 @@ take about twice as long; see [the comparison](examples/embeddings/README.md#res
   return `ErrUnsupported`.
 - **Other models** work if they use only the operators that the package has. If not, `LoadFile` returns `ErrUnsupported`
   with the names of those that are missing. Models with 16-bit numbers, or with weights in a second file, are not supported.
-- **8-bit models** need about a quarter of the memory: 21 MB instead of 86 MB for all-MiniLM-L6-v2. They are not faster in
-  gonet: that model takes 46 ms instead of 38 ms for 128 word parts on one core, and `onnxruntime` only 15 ms. The results
-  are less precise, whatever runs them.
+- **8-bit models** need about a quarter of the memory: 21 MB instead of 86 MB for all-MiniLM-L6-v2. On ARM64 processors
+  that can multiply bytes directly, such as every Mac with an Apple processor, they are also faster: that model takes 17 ms
+  instead of 38 ms for 128 word parts on one core. On x86-64, they are not. The results are less precise, whatever runs
+  them.
 - **Memory:** a model takes about as much as its file. While it is loaded, it briefly needs more: 204 MB for a file of
   90 MB.
 - **Files you don't trust:** a damaged file gives an error, but a model can ask for a lot of memory and time. Load only
@@ -407,8 +409,8 @@ take 1.1 to 2.8 times as long; see [the comparison](examples/photos/README.md#re
   `ErrDiverged`. `ErrShape` and `ErrValue` mean that the data is wrong, so a service can answer those with status 400.
 - **CPU:** `Fit`, `Evaluate`, `PredictBatch` and `Run` in package `onnx` use several cores when there is enough work, up to
   `GOMAXPROCS`. `Predict` and `PredictRecord` use one.
-- **Vector instructions:** on ARM64, and on x86-64 with AVX2, the innermost loops are written in Go assembly. This needs
-  no cgo. In `gonet`, it does not change any result, and in `onnx` only by rounding. Build with `-tags purego` to use
+- **Vector instructions:** on ARM64, and on x86-64 with AVX2, the innermost loops are written in Go assembly; `onnx` also
+  has some for AVX-512. This needs no cgo. In `gonet`, it does not change any result, and in `onnx` only by rounding. Build with `-tags purego` to use
   ordinary Go everywhere.
 - **Logs:** gonet prints nothing. Use `OnEpoch` to follow the training.
 

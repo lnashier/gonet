@@ -8,7 +8,9 @@ This file lists the changes that matter to users of gonet. Until v1.0, a new min
 
 - Package `pixels` turns photos into the numbers that image models take, with the settings that come with a model. It
   changes sizes exactly as Pillow 13 does.
-- Package `onnx` runs 8-bit models. They need about a quarter of the memory, but are not faster.
+- Package `onnx` runs 8-bit models. They need about a quarter of the memory. On ARM64 processors that can multiply bytes
+  directly, all-MiniLM-L6-v2 takes less than half the time of the normal model. On x86-64, 8-bit models are not faster.
+- Package `onnx` uses AVX-512 on x86-64 processors that have it.
 - Package `onnx` runs YOLOv4, with the operators `LeakyRelu`, `Exp`, `Log` and `Mish`.
 
 ## v0.2.0 (2026-12-27)

@@ -70,8 +70,8 @@ func TestMatMul(t *testing.T) {
 		{{2*tileRows + 1, 40}, {40, 3*tileColumns + 1}},
 		{{2*tileRows - 1, blockDepth + 3}, {blockDepth + 3, 2*tileColumns - 1}},
 		{{3, maxDepth + 5}, {maxDepth + 5, 20}},
-		{{blockStrips*tileRows + 9, 20}, {20, 70}}, // more than one block
-		{{130, 200}, {200, 190}},                   // enough for several cores
+		{{blockRows + 9, 20}, {20, 70}}, // more than one block
+		{{130, 200}, {200, 190}},        // enough for several cores
 		{{300}, {300, 40}},
 		{{40, 300}, {300}},
 		{{300}, {300}},

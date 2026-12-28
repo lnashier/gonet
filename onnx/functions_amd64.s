@@ -35,6 +35,11 @@
 
 // func expVector(dst, src *float32, n int, offset float32) (sum float32)
 TEXT ·expVector(SB), NOSPLIT, $0-36
+	CMPB ·useWide(SB), $0
+	JEQ  narrow
+	JMP  ·expWide(SB)
+
+narrow:
 	MOVQ dst+0(FP), DI
 	MOVQ src+8(FP), SI
 	MOVQ n+16(FP), CX
@@ -65,6 +70,11 @@ loop:
 
 // func geluVector(dst, src *float32, n int)
 TEXT ·geluVector(SB), NOSPLIT, $0-24
+	CMPB ·useWide(SB), $0
+	JEQ  narrow
+	JMP  ·geluWide(SB)
+
+narrow:
 	MOVQ dst+0(FP), DI
 	MOVQ src+8(FP), SI
 	MOVQ n+16(FP), CX
@@ -109,6 +119,11 @@ loop:
 
 // func sigmoidVector(dst, src *float32, n int)
 TEXT ·sigmoidVector(SB), NOSPLIT, $0-24
+	CMPB ·useWide(SB), $0
+	JEQ  narrow
+	JMP  ·sigmoidWide(SB)
+
+narrow:
 	MOVQ dst+0(FP), DI
 	MOVQ src+8(FP), SI
 	MOVQ n+16(FP), CX
@@ -138,6 +153,11 @@ loop:
 
 // func mishVector(dst, src *float32, n int)
 TEXT ·mishVector(SB), NOSPLIT, $0-24
+	CMPB ·useWide(SB), $0
+	JEQ  narrow
+	JMP  ·mishWide(SB)
+
+narrow:
 	MOVQ dst+0(FP), DI
 	MOVQ src+8(FP), SI
 	MOVQ n+16(FP), CX

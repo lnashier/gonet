@@ -86,7 +86,7 @@ func TestMatMulInteger(t *testing.T) {
 	}
 	m := mustLoad(t, f.build("y"))
 	for _, c := range m.constants {
-		if c.prepared != nil && (c.prepared.bytes == nil || c.prepared.values != nil) {
+		if c.prepared != nil && (c.prepared.bytes == nil && c.prepared.dots == nil || c.prepared.values != nil) {
 			t.Error("the weights are not bytes any more")
 		}
 	}

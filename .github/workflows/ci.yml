@@ -30,6 +30,10 @@ jobs:
         run: test -z "$(gofmt -l . | tee /dev/stderr)"
       - name: Vet
         run: go vet ./...
+      - name: Show the processor
+        run: |
+          lscpu | grep 'Model name'
+          grep -owE 'avx2|avx512f|avx512_vnni|asimddp|i8mm' /proc/cpuinfo | sort -u | xargs
       - name: Test
         run: go test -race ./...
       - name: Test without assembly

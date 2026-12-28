@@ -97,6 +97,11 @@ func newModel(data []byte) (*Model, error) {
 	if err != nil {
 		return nil, err
 	}
+	return fromGraph(file)
+}
+
+// fromGraph turns the contents of a file, which it changes, into a model.
+func fromGraph(file *onnxfile.Model) (*Model, error) {
 	if len(file.Outputs) == 0 {
 		return nil, errors.New("no outputs")
 	}
@@ -209,6 +214,7 @@ type weights struct {
 	transpose bool
 	groups    int   // for the filters of a convolution, or 0
 	zero      int64 // for 8-bit integers
+	scaled    bool  // whether an operator that simplify merged takes them
 }
 
 // preparing replaces the weights of matrix multiplications and convolutions by
@@ -224,7 +230,7 @@ func (p *preparing) prepare(n *onnxfile.Node, s *step) {
 	if len(s.inputs) < 2 {
 		return
 	}
-	w := weights{value: s.inputs[1]}
+	w := weights{value: s.inputs[1], scaled: n.Operator == scaledMul || n.Operator == scaledConv}
 	switch n.Operator {
 	case "MatMul":
 	case "Gemm":
@@ -264,6 +270,12 @@ func (p *preparing) prepare(n *onnxfile.Node, s *step) {
 		}
 		switch n.Operator {
 		case "ConvInteger", scaledConv:
+			if w.scaled {
+				if fast := p.dotFilters(t, s, w.groups); fast != nil {
+					t = fast
+					break
+				}
+			}
 			t = p.centerFilters(t, s)
 			if t == nil {
 				return
@@ -273,7 +285,13 @@ func (p *preparing) prepare(n *onnxfile.Node, s *step) {
 			}
 		case "Conv":
 			t = prepareFilters(t, w.groups)
-		case "MatMulInteger", scaledMul:
+		case scaledMul:
+			if fast := prepareDots(t, w.zero); fast != nil {
+				t = fast
+			} else {
+				t = prepareBytes(t, w.zero)
+			}
+		case "MatMulInteger":
 			t = prepareBytes(t, w.zero)
 		default:
 			t = prepare(t)
@@ -290,6 +308,17 @@ func (p *preparing) prepare(n *onnxfile.Node, s *step) {
 		// Free the memory now, before reading the next ones.
 		delete(p.constants, w.value)
 	}
+}
+
+// dotFilters returns filters for dotConvolution, or nil if that is not possible.
+func (p *preparing) dotFilters(filters *Tensor, s *step, groups int) *Tensor {
+	var zeros *Tensor
+	if len(s.inputs) > 3 && s.inputs[3] >= 0 {
+		if zeros = p.constants[s.inputs[3]]; zeros == nil {
+			return nil
+		}
+	}
+	return prepareDotFilters(filters, zeros, groups)
 }
 
 // centerFilters returns the filters of a ConvInteger minus their zeros, or nil if

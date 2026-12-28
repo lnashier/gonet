@@ -80,9 +80,9 @@ const (
 	// blockDepth is how many steps to do for all tiles before going on. A strip
 	// of b with this depth fits into the first cache.
 	blockDepth = 256
-	// blockStrips is how many strips of a to combine with each strip of b. With
+	// blockRows is how many rows of a to combine with each strip of b. With
 	// blockDepth, they fit into the second cache.
-	blockStrips = 240 / tileRows
+	blockRows = 240
 	// maxDepth limits the memory for strips, together with maxStrips.
 	maxDepth = 16 * blockDepth
 
@@ -105,6 +105,9 @@ type strips struct {
 	// Instead of values, for weights with 8 bits.
 	bytes       []uint8
 	differences *differences
+
+	// Instead of all of the above, for the instruction that multiplies bytes.
+	dots *byteStrips
 }
 
 // multiplication adds the products of matrices a, with rows x inner values, and
@@ -176,6 +179,7 @@ func (p *multiplication) multiply(batches []batch, start, depth int) {
 
 	// Then share the tiles between cores: blocks of strips of a, times some
 	// strips of b.
+	blockStrips := blockRows / tileRows
 	blocks := (stripsA + blockStrips - 1) / blockStrips
 	cores := cpu.Cores(len(batches)*blocks*stripsB, work, minWork)
 	group := stripsB
@@ -237,7 +241,7 @@ func addTile(dst []float32, stride int, a, b []float32, depth, rows, columns int
 		multiplyTile(dst, stride, a, b, depth)
 		return
 	}
-	var tile [tileRows * tileColumns]float32
+	var tile [maxTileRows * maxTileColumns]float32
 	multiplyTile(tile[:], tileColumns, a, b, depth)
 	for r := range rows {
 		row := dst[r*stride:][:columns]

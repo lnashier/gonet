@@ -19,6 +19,11 @@
 
 // func multiplyTileVector(dst *float32, stride int, a, b *float32, depth int)
 TEXT ·multiplyTileVector(SB), NOSPLIT, $0-40
+	CMPB ·useWide(SB), $0
+	JEQ  narrow
+	JMP  ·multiplyTileWide(SB)
+
+narrow:
 	MOVQ dst+0(FP), DI
 	MOVQ stride+8(FP), DX
 	MOVQ a+16(FP), SI

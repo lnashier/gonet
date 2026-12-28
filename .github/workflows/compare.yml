@@ -51,7 +51,19 @@ jobs:
           {
             echo "### ${{ matrix.os }}: $(lscpu | sed -n 's/^Model name: *//p' | head -1), $(nproc) cores"
             echo
+            echo "Instructions: $(grep -owE 'avx2|avx512f|avx512_vnni|asimddp|i8mm' /proc/cpuinfo | sort -u | xargs)."
+            echo
             echo "Times for one text of 128 word parts, or one image. These computers are shared, so the times vary."
             echo
           } | tee -a "$GITHUB_STEP_SUMMARY"
           .github/scripts/compare.sh $models | tee -a "$GITHUB_STEP_SUMMARY"
+      - name: Compare instructions
+        if: matrix.os == 'ubuntu-latest'
+        run: |
+          {
+            echo
+            echo "AVX2 against AVX-512, with random networks on one core:"
+            echo '```'
+            GOMAXPROCS=1 go test -run '^$' -bench Versions -benchtime 0.5s -v ./onnx
+            echo '```'
+          } | tee -a "$GITHUB_STEP_SUMMARY"

@@ -103,6 +103,11 @@ func (w window) imageOf(x *Tensor) (images, channels int, size [2]int, err error
 	if err := want(x, floatKind); err != nil {
 		return 0, 0, size, err
 	}
+	return w.shapeOf(x)
+}
+
+// shapeOf is imageOf for numbers of any kind.
+func (w window) shapeOf(x *Tensor) (images, channels int, size [2]int, err error) {
 	dimensions := len(x.shape) - 2
 	if dimensions > 2 {
 		return 0, 0, size, fmt.Errorf("%w: images with %d dimensions", gonet.ErrUnsupported, dimensions)

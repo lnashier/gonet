@@ -58,6 +58,20 @@ December 27, 2026:
 - **The results are the same,** except for rounding: the largest difference is 0.005% of the largest value.
   `onnxruntime` differs by about as much from itself when its optimizations are off.
 
+**On servers,** we measured all-MiniLM-L6-v2 with the workflow "Compare with onnxruntime" on December 28, 2026. GitHub's
+servers are shared, so these times vary:
+
+| Processor              | Cores | gonet | onnxruntime | Ratio |
+|------------------------|-------|-------|-------------|-------|
+| AMD EPYC 9V45, x86-64  | 1     | 32.5  | 14.3        | 2.3   |
+| AMD EPYC 9V45, x86-64  | 4     | 20.9  | 8.1         | 2.6   |
+| Neoverse N2, ARM64     | 1     | 75.0  | 67.7        | 1.1   |
+| Neoverse N2, ARM64     | 4     | 30.5  | 18.8        | 1.6   |
+
+The x86-64 processor has AVX-512, which works on 16 numbers at once. `onnxruntime` uses it, while gonet still used AVX2
+with 8 numbers. This probably explains most of the difference on one core. gonet now has loops for AVX-512 too, which we
+have not measured yet.
+
 A service with many requests uses all cores anyway. With 16 requests at once, eight cores handled 340 to 410 texts of 64
 word parts per second with all-MiniLM-L6-v2, against 120 one after the other.
 

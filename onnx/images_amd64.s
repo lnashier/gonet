@@ -4,6 +4,11 @@
 
 // func sumProductsVector(dst, x *float32, n int, offsets *int, weights *float32, count int)
 TEXT ·sumProductsVector(SB), NOSPLIT, $0-48
+	CMPB ·useWide(SB), $0
+	JEQ  narrow
+	JMP  ·sumProductsWide(SB)
+
+narrow:
 	MOVQ dst+0(FP), DI
 	MOVQ x+8(FP), SI
 	MOVQ n+16(FP), CX

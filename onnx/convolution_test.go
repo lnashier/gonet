@@ -66,8 +66,8 @@ func TestPreparedConvolution(t *testing.T) {
 		channels, filters, groups, size, step int
 	}{
 		{3, 2*tileRows + 1, 1, 3, 2},
-		{40, tileRows, 1, 3, 1},                // more steps than blockDepth
-		{5, blockStrips*tileRows + 9, 1, 1, 1}, // more than one block
+		{40, tileRows, 1, 3, 1},     // more steps than blockDepth
+		{5, blockRows + 9, 1, 1, 1}, // more than one block
 		{6, 6 * tileRows, 3, 3, 1},
 		{6, 3 * (tileRows + 3), 3, 1, 1},
 		{6, 6, 2, 3, 1}, // too narrow to be prepared
