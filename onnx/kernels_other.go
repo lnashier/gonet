@@ -13,3 +13,7 @@ func multiplyTileVector(*float32, int, *float32, *float32, int) { panic("not ava
 func expVector(dst, src *float32, n int, offset float32) float32 { panic("not available") }
 
 func geluVector(dst, src *float32, n int) { panic("not available") }
+
+func sumProductsVector(*float32, *float32, int, *int, *float32, int) { panic("not available") }
+
+func limitVector(dst, x *float32, n int, low, high float32) { panic("not available") }

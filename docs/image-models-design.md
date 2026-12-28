@@ -89,7 +89,15 @@ We suggest starting with this in an example, and moving it into the SDK once we 
 2. **Done:** `Resize` for DINOv2 and YOLOS, linear and cubic. It passes 14 official test cases, and matches a slow
    reference for 400 random settings. In one detail, `align_corners` with a size that is rounded down, we follow
    `onnxruntime` instead of the official cases.
-3. Fast convolutions: prepared weights, several cores, depthwise loops in assembly, merged steps.
+3. **Done:** fast convolutions: prepared weights, several cores, depthwise loops in assembly, merged steps. These are the
+   times for networks with random weights on an Apple M1 Max, in milliseconds. `BenchmarkImages` measures them. The
+   comparison with `onnxruntime` on real models follows in step 4.
+
+   | Size of     | Before, 1 core | Now, 1 core | Before, 8 cores | Now, 8 cores |
+   |-------------|----------------|-------------|-----------------|--------------|
+   | ResNet-50   | 7,182          | 118         | 617             | 29           |
+   | MobileNetV2 | 254            | 15          | 72              | 7            |
+
 4. Comparison with `onnxruntime`, an example that recognizes photos, documentation.
 
 This is about as much work as steps 2 to 5 for language models.

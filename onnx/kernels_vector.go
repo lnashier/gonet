@@ -18,3 +18,14 @@ func expVector(dst, src *float32, n int, offset float32) (sum float32)
 //
 //go:noescape
 func geluVector(dst, src *float32, n int)
+
+// sumProductsVector is sumProducts for n values, a positive multiple of
+// imageLanes.
+//
+//go:noescape
+func sumProductsVector(dst, x *float32, n int, offsets *int, weights *float32, count int)
+
+// limitVector is limitList for n values, a positive multiple of imageLanes.
+//
+//go:noescape
+func limitVector(dst, x *float32, n int, low, high float32)

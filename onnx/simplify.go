@@ -1,6 +1,7 @@
 package onnx
 
 import (
+	"maps"
 	"math"
 	"slices"
 
@@ -9,8 +10,28 @@ import (
 
 // simplify replaces groups of nodes by one that computes the same. Exporters
 // write layer normalization and GELU as many small steps, unless they use a
-// recent version of ONNX.
+// recent version of ONNX. Convolutions take over the simple steps after them.
 func simplify(file *onnxfile.Model) {
+	replaceGroups(file, func(g *graph, n *onnxfile.Node) {
+		switch n.Operator {
+		case "Erf":
+			g.findGelu(n)
+		case "ReduceMean":
+			g.findNormalization(n)
+		case "Conv":
+			g.findBatchNormalization(n)
+		}
+	})
+	// This comes second, because a batch normalization can be in between.
+	replaceGroups(file, func(g *graph, n *onnxfile.Node) {
+		if n.Operator == "Conv" {
+			g.findLimits(n)
+		}
+	})
+}
+
+// replaceGroups calls find for each node that it did not replace yet.
+func replaceGroups(file *onnxfile.Model, find func(g *graph, n *onnxfile.Node)) {
 	g := &graph{file: file, users: map[string][]*onnxfile.Node{}, makers: map[string]*onnxfile.Node{}, replaced: map[*onnxfile.Node]*onnxfile.Node{}}
 	for _, n := range file.Nodes {
 		for _, name := range n.Inputs {
@@ -24,14 +45,8 @@ func simplify(file *onnxfile.Model) {
 		g.users[out.Name] = append(g.users[out.Name], nil) // someone outside
 	}
 	for _, n := range file.Nodes {
-		if _, done := g.replaced[n]; done {
-			continue
-		}
-		switch n.Operator {
-		case "Erf":
-			g.findGelu(n)
-		case "ReduceMean":
-			g.findNormalization(n)
+		if _, done := g.replaced[n]; !done {
+			find(g, n)
 		}
 	}
 	var nodes []*onnxfile.Node
@@ -209,6 +224,93 @@ func (g *graph) findNormalization(m *onnxfile.Node) {
 	}
 	g.replace([]*onnxfile.Node{m, centered, square, variance, plus, root, quotient, scaled, moved}, "LayerNormalization",
 		[]string{x, scale, offset}, map[string]*onnxfile.Attribute{"axis": {Int: -1}, "epsilon": {Float: epsilon}})
+}
+
+// findLimits lets a convolution do the Relu or Clip after it, while the values
+// are still in the cache of the processor.
+func (g *graph) findLimits(c *onnxfile.Node) {
+	low, high := math.Inf(-1), math.Inf(1)
+	limits := g.next(c, "Relu")
+	if limits != nil {
+		low = 0
+	} else if limits = g.next(c, "Clip"); limits != nil {
+		low, high = limits.Float("min", low), limits.Float("max", high)
+		for i, limit := range []*float64{&low, &high} {
+			if len(limits.Inputs) > i+1 && limits.Inputs[i+1] != "" {
+				*limit = g.number(limits.Inputs[i+1])
+			}
+		}
+	}
+	if limits == nil || !(low <= high) || len(limits.Inputs) == 0 || limits.Inputs[0] != c.Outputs[0] {
+		return
+	}
+	attributes := maps.Clone(c.Attributes)
+	if attributes == nil {
+		attributes = map[string]*onnxfile.Attribute{}
+	}
+	attributes[lowest], attributes[highest] = &onnxfile.Attribute{Float: low}, &onnxfile.Attribute{Float: high}
+	g.replace([]*onnxfile.Node{c, limits}, "Conv", c.Inputs, attributes)
+}
+
+// findBatchNormalization makes a batch normalization after a convolution a part
+// of its weights and offsets.
+func (g *graph) findBatchNormalization(c *onnxfile.Node) {
+	b := g.next(c, "BatchNormalization")
+	if b == nil || len(b.Inputs) != 5 || b.Inputs[0] != c.Outputs[0] || len(c.Inputs) < 2 || len(c.Inputs) > 3 ||
+		b.Int("training_mode", 0) != 0 || b.Int("spatial", 1) == 0 {
+		return
+	}
+	// If other steps use the filters too, keep them, so that a damaged model
+	// cannot ask for any number of copies.
+	filters := g.file.Constants[c.Inputs[1]]
+	if filters == nil || len(g.users[c.Inputs[1]]) != 1 || len(filters.Dims) < 3 || filters.Dims[0] < 1 {
+		return
+	}
+	weights, err := filters.Float32s()
+	if err != nil || !filters.IsFloat() || len(weights) == 0 {
+		return
+	}
+	count := filters.Dims[0]
+	// The scales, offsets, averages and variances, and the offsets of the
+	// convolution.
+	names := b.Inputs[1:]
+	if len(c.Inputs) == 3 && c.Inputs[2] != "" {
+		names = append(slices.Clone(names), c.Inputs[2])
+	}
+	values := [5][]float64{4: make([]float64, count)}
+	for i, name := range names {
+		t := g.file.Constants[name]
+		if t == nil || !t.IsFloat() || !slices.Equal(t.Dims, []int{count}) {
+			return
+		}
+		if values[i], err = t.Float64s(); err != nil {
+			return
+		}
+	}
+	epsilon := b.Float("epsilon", 1e-5)
+	weights = slices.Clone(weights)
+	offsets := make([]float32, count)
+	each := len(weights) / count
+	for i := range count {
+		factor := values[0][i] / math.Sqrt(values[3][i]+epsilon)
+		for j := range weights[i*each:][:each] {
+			weights[i*each+j] = float32(float64(weights[i*each+j]) * factor)
+		}
+		offsets[i] = float32((values[4][i]-values[2][i])*factor + values[1][i])
+	}
+	merged, moved := c.Outputs[0]+" weights", c.Outputs[0]+" offsets"
+	if g.taken(merged) || g.taken(moved) {
+		return
+	}
+	g.file.Constants[merged] = onnxfile.FromFloat32s(weights, filters.Dims...)
+	g.file.Constants[moved] = onnxfile.FromFloat32s(offsets, count)
+	g.replace([]*onnxfile.Node{c, b}, "Conv", []string{c.Inputs[0], merged, moved}, c.Attributes)
+}
+
+// taken reports whether a value has the name.
+func (g *graph) taken(name string) bool {
+	return g.file.Constants[name] != nil || g.makers[name] != nil || g.users[name] != nil ||
+		slices.ContainsFunc(g.file.Inputs, func(v onnxfile.Value) bool { return v.Name == name })
 }
 
 // averagesLast reports whether n computes averages over the last dimension only,

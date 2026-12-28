@@ -37,7 +37,7 @@ func init() {
 		"Erf":                each(math.Erf),
 		"Tanh":               each(math.Tanh),
 		"Sigmoid":            each(func(x float64) float64 { return 1 / (1 + math.Exp(-x)) }),
-		"Relu":               each(func(x float64) float64 { return max(x, 0) }),
+		"Relu":               simple(1, 1, relu),
 		"Gelu":               gelu,
 		"Softmax":            softmax,
 		"ReduceMean":         reduceMean,

@@ -97,19 +97,6 @@ func (w window) fit(image [2]int) (window, [2]int, error) {
 	return w, out, nil
 }
 
-// inside returns for which positions of the window, from first to end-1, a point
-// of it is inside the image. The point is number k in dimension i.
-func (w window) inside(i, k, image, out int) (first, end int) {
-	offset := k*w.spread[i] - w.before[i] // of the point at position 0
-	if offset < 0 {
-		first = (-offset + w.step[i] - 1) / w.step[i]
-	}
-	if offset < image {
-		end = min(out, (image-1-offset)/w.step[i]+1)
-	}
-	return min(first, end), end
-}
-
 // imageOf returns the number of images and channels of a tensor, and the size of
 // an image.
 func (w window) imageOf(x *Tensor) (images, channels int, size [2]int, err error) {
@@ -135,76 +122,6 @@ func likeImages(x *Tensor, channels int, size [2]int) []int {
 	return append([]int{x.shape[0], channels}, size[4-len(x.shape):]...)
 }
 
-// convolution moves filters over images. Each filter gives one channel of the
-// result: the sum of the products of its weights and the points below them.
-func convolution(n *onnxfile.Node, opset int) (operator, error) {
-	fixed, err := newWindow(n)
-	if err != nil {
-		return nil, err
-	}
-	groups := n.Int("group", 1)
-	if groups < 1 {
-		return nil, fmt.Errorf("%d groups", groups)
-	}
-	return checked(2, 3, func(in []*Tensor) (*Tensor, error) {
-		x, filters, offsets := in[0], in[1], optional(in, 2)
-		images, channels, image, err := fixed.imageOf(x)
-		if err != nil {
-			return nil, err
-		}
-		count, depth, size, err := fixed.imageOf(filters)
-		if err != nil {
-			return nil, err
-		}
-		if len(filters.shape) != len(x.shape) || channels%groups != 0 || count%groups != 0 || depth != channels/groups {
-			return nil, fmt.Errorf("%w: filters of shape %v for images of shape %v in %d groups", gonet.ErrShape, filters.shape, x.shape, groups)
-		}
-		w := fixed
-		if n.Attributes["kernel_shape"] != nil && w.size != size || slices.Max(size[:]) > maxWindow || slices.Min(size[:]) < 1 {
-			return nil, fmt.Errorf("%w: filters of shape %v for a window of %v", gonet.ErrShape, filters.shape, w.size)
-		}
-		w.size = size
-		if offsets != nil {
-			if err := want(offsets, floatKind); err != nil {
-				return nil, err
-			}
-			if !slices.Equal(offsets.shape, []int{count}) {
-				return nil, fmt.Errorf("%w: offsets of shape %v for %d filters", gonet.ErrShape, offsets.shape, count)
-			}
-		}
-		w, outSize, err := w.fit(image)
-		if err != nil {
-			return nil, err
-		}
-		out, err := newTensor(floatKind, likeImages(x, count, outSize))
-		if err != nil {
-			return nil, err
-		}
-		if len(out.floats) == 0 {
-			return out, nil
-		}
-
-		points, filterPoints := image[0]*image[1], size[0]*size[1]
-		n, outPoints := images*count, outSize[0]*outSize[1]
-		cpu.Parallel(cpu.Cores(n, saturated(len(out.floats), depth, filterPoints), minSimple), n, func(from, to int) {
-			for i := from; i < to; i++ {
-				dst := out.floats[i*outPoints:][:outPoints]
-				if offsets != nil {
-					for j := range dst {
-						dst[j] = offsets.floats[i%count]
-					}
-				}
-				filter := i % count
-				first := i/count*channels + filter/(count/groups)*depth // the first channel that the filter sees
-				for c := range depth {
-					w.addProducts(dst, x.floats[(first+c)*points:][:points], filters.floats[(filter*depth+c)*filterPoints:][:filterPoints], outSize, image)
-				}
-			}
-		})
-		return out, nil
-	}), nil
-}
-
 // saturated returns a product, or the largest number if it is larger than that.
 func saturated(a int, factors ...int) int {
 	for _, b := range factors {
@@ -214,29 +131,6 @@ func saturated(a int, factors ...int) int {
 		a *= b
 	}
 	return a
-}
-
-// addProducts adds the products of one channel with a filter to dst.
-func (w window) addProducts(dst, x, filter []float32, out, image [2]int) {
-	for i := range w.size[0] {
-		firstRow, endRow := w.inside(0, i, image[0], out[0])
-		for j := range w.size[1] {
-			first, end := w.inside(1, j, image[1], out[1])
-			if first == end {
-				continue
-			}
-			v := filter[i*w.size[1]+j]
-			for row := firstRow; row < endRow; row++ {
-				from := x[(row*w.step[0]+i*w.spread[0]-w.before[0])*image[1]:][:image[1]]
-				to := dst[row*out[1]:][:out[1]]
-				at := first*w.step[1] + j*w.spread[1] - w.before[1]
-				for k := first; k < end; k++ {
-					to[k] += v * from[at]
-					at += w.step[1]
-				}
-			}
-		}
-	}
 }
 
 // pool returns an operator that computes each value of the result from the
@@ -441,15 +335,7 @@ func clip(n *onnxfile.Node, opset int) (operator, error) {
 		if limits[1] != nil {
 			high = limits[1].floats[0]
 		}
-		out := reuse(x)
-		n := len(x.floats)
-		cpu.Parallel(cpu.Cores(n, n, minSimple), n, func(from, to int) {
-			dst := out.floats[from:to]
-			for i, v := range x.floats[from:to] {
-				dst[i] = min(max(v, low), high)
-			}
-		})
-		return out, nil
+		return limited(x, low, high), nil
 	}), nil
 }
 

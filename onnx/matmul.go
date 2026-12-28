@@ -196,21 +196,25 @@ func (p *multiplication) tiles(dst []float32, a, b strips, offset, fromA, toA, f
 			for i := fromA; i < toA; i++ {
 				stripA := a.values[(i*a.depth+start)*tileRows:][:depth*tileRows]
 				rows := min(tileRows, p.rows-i*tileRows)
-				to := dst[i*tileRows*p.columns+j*tileColumns:]
-				if rows == tileRows && columns == tileColumns {
-					multiplyTile(to, p.columns, stripA, stripB, depth)
-					continue
-				}
-				// At the edges, only a part of the tile belongs to the result.
-				var tile [tileRows * tileColumns]float32
-				multiplyTile(tile[:], tileColumns, stripA, stripB, depth)
-				for r := range rows {
-					row := to[r*p.columns:][:columns]
-					for c, v := range tile[r*tileColumns:][:columns] {
-						row[c] += v
-					}
-				}
+				addTile(dst[i*tileRows*p.columns+j*tileColumns:], p.columns, stripA, stripB, depth, rows, columns)
 			}
+		}
+	}
+}
+
+// addTile is multiplyTile for a tile of which only some rows and columns belong
+// to the result, as at the edges.
+func addTile(dst []float32, stride int, a, b []float32, depth, rows, columns int) {
+	if rows == tileRows && columns == tileColumns {
+		multiplyTile(dst, stride, a, b, depth)
+		return
+	}
+	var tile [tileRows * tileColumns]float32
+	multiplyTile(tile[:], tileColumns, a, b, depth)
+	for r := range rows {
+		row := dst[r*stride:][:columns]
+		for c, v := range tile[r*tileColumns:][:columns] {
+			row[c] += v
 		}
 	}
 }

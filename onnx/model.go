@@ -181,20 +181,29 @@ func newModel(data []byte) (*Model, error) {
 	return m, nil
 }
 
-// prepareWeights replaces the weight matrices of matrix multiplications by
-// prepared ones, and forgets those that nothing else needs.
+// prepareWeights replaces the weights of matrix multiplications and
+// convolutions by prepared ones, and forgets those that nothing else needs.
 func (m *Model) prepareWeights(nodes []*onnxfile.Node) {
 	type weights struct {
 		value     int
 		transpose bool
+		groups    int // for the filters of a convolution, or 0
 	}
 	prepared := map[weights]int{}
+	groupsOf := map[int]int{} // for which groups filters are prepared; the first ones win
 	for i, n := range nodes {
 		s := &m.steps[i]
-		if n.Operator != "MatMul" && n.Operator != "Gemm" || len(s.inputs) < 2 {
+		if n.Operator != "MatMul" && n.Operator != "Gemm" && n.Operator != "Conv" || len(s.inputs) < 2 {
 			continue
 		}
-		w := weights{s.inputs[1], n.Operator == "Gemm" && n.Int("transB", 0) != 0}
+		w := weights{value: s.inputs[1], transpose: n.Operator == "Gemm" && n.Int("transB", 0) != 0}
+		if n.Operator == "Conv" {
+			w.groups = n.Int("group", 1)
+			if other, ok := groupsOf[w.value]; ok && other != w.groups {
+				continue
+			}
+			groupsOf[w.value] = w.groups
+		}
 		t := m.constants[w.value]
 		if t == nil {
 			continue
@@ -204,7 +213,12 @@ func (m *Model) prepareWeights(nodes []*onnxfile.Node) {
 			if w.transpose && len(t.shape) == 2 {
 				t = permute(t, []int{1, 0})
 			}
-			if t = prepare(t); t == nil {
+			if w.groups > 0 {
+				t = prepareFilters(t, w.groups)
+			} else {
+				t = prepare(t)
+			}
+			if t == nil {
 				continue
 			}
 			at = m.values

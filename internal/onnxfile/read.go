@@ -89,6 +89,15 @@ type Tensor struct {
 	external bool
 }
 
+// FromFloat32s returns a constant with the given numbers.
+func FromFloat32s(values []float32, dims ...int) *Tensor {
+	t := &Tensor{Dims: slices.Clone(dims), Kind: Float32, hasRaw: true, raw: make([]byte, 0, 4*len(values))}
+	for _, v := range values {
+		t.raw = binary.LittleEndian.AppendUint32(t.raw, math.Float32bits(v))
+	}
+	return t
+}
+
 // Standard reports whether the operator is one of ONNX itself, and not an
 // extension.
 func (n *Node) Standard() bool { return standardDomain(n.Domain) }
