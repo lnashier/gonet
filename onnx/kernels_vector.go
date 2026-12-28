@@ -20,10 +20,10 @@ func expVector(dst, src *float32, n int, offset float32) (sum float32)
 func geluVector(dst, src *float32, n int)
 
 // sumProductsVector is sumProducts for n values, a positive multiple of
-// imageLanes.
+// imageLanes, and count products, at least 1.
 //
 //go:noescape
-func sumProductsVector(dst, x *float32, n int, offsets *int, weights *float32, count int)
+func sumProductsVector(dst, x *float32, n int, offsets *int, weights *float32, count int, start float32)
 
 // limitVector is limitList for n values, a positive multiple of imageLanes.
 //
@@ -39,3 +39,8 @@ func sigmoidVector(dst, src *float32, n int)
 //
 //go:noescape
 func mishVector(dst, src *float32, n int)
+
+// splitVector is splitPairs for n pairs, a positive multiple of 8.
+//
+//go:noescape
+func splitVector(a, b, src *float32, n int)

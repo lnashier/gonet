@@ -140,6 +140,60 @@ loop:
 	VZEROUPPER
 	RET
 
+// func multiplyPartWide(dst *float32, stride int, a, b *float32, depth int)
+TEXT ·multiplyPartWide(SB), NOSPLIT, $0-40
+	MOVQ dst+0(FP), DI
+	MOVQ stride+8(FP), DX
+	MOVQ a+16(FP), SI
+	MOVQ b+24(FP), BX
+	MOVQ depth+32(FP), CX
+	SHLQ $2, DX
+
+	// Z8 to Z23 are the sums, two for each of the first 8 rows of the strip.
+	VPXORD Z8, Z8, Z8
+	VPXORD Z9, Z9, Z9
+	VPXORD Z10, Z10, Z10
+	VPXORD Z11, Z11, Z11
+	VPXORD Z12, Z12, Z12
+	VPXORD Z13, Z13, Z13
+	VPXORD Z14, Z14, Z14
+	VPXORD Z15, Z15, Z15
+	VPXORD Z16, Z16, Z16
+	VPXORD Z17, Z17, Z17
+	VPXORD Z18, Z18, Z18
+	VPXORD Z19, Z19, Z19
+	VPXORD Z20, Z20, Z20
+	VPXORD Z21, Z21, Z21
+	VPXORD Z22, Z22, Z22
+	VPXORD Z23, Z23, Z23
+
+loop:
+	VMOVUPS (BX), Z0
+	VMOVUPS 64(BX), Z1
+	ROW((SI), Z8, Z9)
+	ROW(4(SI), Z10, Z11)
+	ROW(8(SI), Z12, Z13)
+	ROW(12(SI), Z14, Z15)
+	ROW(16(SI), Z16, Z17)
+	ROW(20(SI), Z18, Z19)
+	ROW(24(SI), Z20, Z21)
+	ROW(28(SI), Z22, Z23)
+	ADDQ $128, BX
+	ADDQ $48, SI
+	DECQ CX
+	JNZ  loop
+
+	ADDROW(Z8, Z9)
+	ADDROW(Z10, Z11)
+	ADDROW(Z12, Z13)
+	ADDROW(Z14, Z15)
+	ADDROW(Z16, Z17)
+	ADDROW(Z18, Z19)
+	ADDROW(Z20, Z21)
+	ADDROW(Z22, Z23)
+	VZEROUPPER
+	RET
+
 // func expWide(dst, src *float32, n int, offset float32) (sum float32)
 TEXT ·expWide(SB), NOSPLIT, $0-36
 	START
@@ -272,68 +326,132 @@ whole:
 	VZEROUPPER
 	RET
 
-// func sumProductsWide(dst, x *float32, n int, offsets *int, weights *float32, count int)
-TEXT ·sumProductsWide(SB), NOSPLIT, $0-48
+// func sumProductsWide(dst, x *float32, n int, offsets *int, weights *float32, count int, start float32)
+TEXT ·sumProductsWide(SB), NOSPLIT, $0-52
 	MOVQ dst+0(FP), DI
 	MOVQ x+8(FP), SI
 	MOVQ n+16(FP), CX
 	MOVQ offsets+24(FP), BX
 	MOVQ weights+32(FP), DX
 	MOVQ count+40(FP), R8
-	CMPQ CX, $64
-	JLT  rest
+	VBROADCASTSS start+48(FP), Z15
+	CMPQ CX, $32
+	JLT  last
 
 loop:
-	// 64 values at a time, which the processor can add independently.
-	VMOVUPS (DI), Z0
-	VMOVUPS 64(DI), Z1
-	VMOVUPS 128(DI), Z2
-	VMOVUPS 192(DI), Z3
-	XORQ    AX, AX
+	// Four groups of sums, which the processor can add independently: Z0 and Z1,
+	// Z2 and Z3, and so on.
+	VMOVAPS Z15, Z0
+	VMOVAPS Z15, Z1
+	VPXORD Z2, Z2, Z2
+	VPXORD Z3, Z3, Z3
+	VPXORD Z4, Z4, Z4
+	VPXORD Z5, Z5, Z5
+	VPXORD Z6, Z6, Z6
+	VPXORD Z7, Z7, Z7
+	XORQ AX, AX
+	CMPQ R8, $4
+	JLT  rest
 
-point:
-	MOVQ         (BX)(AX*8), R9
-	LEAQ         (SI)(R9*4), R9
-	VBROADCASTSS (DX)(AX*4), Z4
-	VFMADD231PS  (R9), Z4, Z0
-	VFMADD231PS  64(R9), Z4, Z1
-	VFMADD231PS  128(R9), Z4, Z2
-	VFMADD231PS  192(R9), Z4, Z3
-	INCQ         AX
-	CMPQ         AX, R8
-	JLT          point
+four:
+	MOVQ (BX)(AX*8), R9
+	VBROADCASTSS (DX)(AX*4), Z8
+	VFMADD231PS (SI)(R9*4), Z8, Z0
+	VFMADD231PS 64(SI)(R9*4), Z8, Z1
+	MOVQ 8(BX)(AX*8), R9
+	VBROADCASTSS 4(DX)(AX*4), Z8
+	VFMADD231PS (SI)(R9*4), Z8, Z2
+	VFMADD231PS 64(SI)(R9*4), Z8, Z3
+	MOVQ 16(BX)(AX*8), R9
+	VBROADCASTSS 8(DX)(AX*4), Z8
+	VFMADD231PS (SI)(R9*4), Z8, Z4
+	VFMADD231PS 64(SI)(R9*4), Z8, Z5
+	MOVQ 24(BX)(AX*8), R9
+	VBROADCASTSS 12(DX)(AX*4), Z8
+	VFMADD231PS (SI)(R9*4), Z8, Z6
+	VFMADD231PS 64(SI)(R9*4), Z8, Z7
+	ADDQ $4, AX
+	LEAQ 4(AX), R9
+	CMPQ R9, R8
+	JLE  four
 
-	VMOVUPS Z0, (DI)
-	VMOVUPS Z1, 64(DI)
-	VMOVUPS Z2, 128(DI)
-	VMOVUPS Z3, 192(DI)
-	ADDQ    $256, DI
-	ADDQ    $256, SI
-	SUBQ    $64, CX
-	CMPQ    CX, $64
-	JGE     loop
+	// Add up the groups.
+	VADDPS Z2, Z0, Z0
+	VADDPS Z3, Z1, Z1
+	VADDPS Z6, Z4, Z4
+	VADDPS Z7, Z5, Z5
+	VADDPS Z4, Z0, Z0
+	VADDPS Z5, Z1, Z1
 
 rest:
-	TESTQ CX, CX
-	JZ    done
-	VMOVUPS (DI), Z0
-	XORQ    AX, AX
-
-restPoint:
-	MOVQ         (BX)(AX*8), R9
-	LEAQ         (SI)(R9*4), R9
-	VBROADCASTSS (DX)(AX*4), Z4
-	VFMADD231PS  (R9), Z4, Z0
-	INCQ         AX
-	CMPQ         AX, R8
-	JLT          restPoint
-
-	VMOVUPS Z0, (DI)
-	ADDQ    $64, DI
-	ADDQ    $64, SI
-	SUBQ    $16, CX
-	JMP     rest
+	CMPQ AX, R8
+	JGE  done
+	MOVQ (BX)(AX*8), R9
+	VBROADCASTSS (DX)(AX*4), Z8
+	VFMADD231PS (SI)(R9*4), Z8, Z0
+	VFMADD231PS 64(SI)(R9*4), Z8, Z1
+	INCQ AX
+	JMP  rest
 
 done:
+	VMOVUPS Z0, (DI)
+	VMOVUPS Z1, 64(DI)
+	ADDQ $128, DI
+	ADDQ $128, SI
+	SUBQ $32, CX
+	CMPQ CX, $32
+	JGE  loop
+
+last:
+	TESTQ CX, CX
+	JZ    end
+
+	// The last 16 values, with one register for each group.
+	VMOVAPS Z15, Z0
+	VPXORD Z1, Z1, Z1
+	VPXORD Z2, Z2, Z2
+	VPXORD Z3, Z3, Z3
+	XORQ AX, AX
+	CMPQ R8, $4
+	JLT  lastRest
+
+lastFour:
+	MOVQ (BX)(AX*8), R9
+	VBROADCASTSS (DX)(AX*4), Z4
+	VFMADD231PS (SI)(R9*4), Z4, Z0
+	MOVQ 8(BX)(AX*8), R9
+	VBROADCASTSS 4(DX)(AX*4), Z4
+	VFMADD231PS (SI)(R9*4), Z4, Z1
+	MOVQ 16(BX)(AX*8), R9
+	VBROADCASTSS 8(DX)(AX*4), Z4
+	VFMADD231PS (SI)(R9*4), Z4, Z2
+	MOVQ 24(BX)(AX*8), R9
+	VBROADCASTSS 12(DX)(AX*4), Z4
+	VFMADD231PS (SI)(R9*4), Z4, Z3
+	ADDQ $4, AX
+	LEAQ 4(AX), R9
+	CMPQ R9, R8
+	JLE  lastFour
+
+	// Add up the groups.
+	VADDPS Z1, Z0, Z0
+	VADDPS Z3, Z2, Z2
+	VADDPS Z2, Z0, Z0
+
+lastRest:
+	CMPQ AX, R8
+	JGE  lastDone
+	MOVQ (BX)(AX*8), R9
+	VBROADCASTSS (DX)(AX*4), Z4
+	VFMADD231PS (SI)(R9*4), Z4, Z0
+	INCQ AX
+	JMP  lastRest
+
+lastDone:
+	VMOVUPS Z0, (DI)
+	ADDQ $64, DI
+	ADDQ $64, SI
+
+end:
 	VZEROUPPER
 	RET

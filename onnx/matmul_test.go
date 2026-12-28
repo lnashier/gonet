@@ -73,6 +73,7 @@ func TestMatMul(t *testing.T) {
 		{{blockRows + 9, 20}, {20, 70}}, // more than one block
 		{{130, 200}, {200, 190}},        // enough for several cores
 		{{300}, {300, 40}},
+		{{1, 700}, {700, 75}},
 		{{40, 300}, {300}},
 		{{300}, {300}},
 		{{2, 3, 30, 20}, {20, 33}},

@@ -58,19 +58,23 @@ December 27, 2026:
 - **The results are the same,** except for rounding: the largest difference is 0.005% of the largest value.
   `onnxruntime` differs by about as much from itself when its optimizations are off.
 
-**On servers,** we measured all-MiniLM-L6-v2 with the workflow "Compare with onnxruntime" on December 28, 2026. GitHub's
-servers are shared, so these times vary:
+**On servers,** we measured with the workflow "Compare with onnxruntime" on December 28, 2026, on an AMD EPYC 9V74 (x86-64)
+and a Neoverse N2 (ARM64). GitHub's servers are shared, so these times vary. Each cell has the milliseconds of gonet and
+of `onnxruntime`, and how many times as long gonet takes:
 
-| Processor              | Cores | gonet | onnxruntime | Ratio |
-|------------------------|-------|-------|-------------|-------|
-| AMD EPYC 9V45, x86-64  | 1     | 32.5  | 14.3        | 2.3   |
-| AMD EPYC 9V45, x86-64  | 4     | 20.9  | 8.1         | 2.6   |
-| Neoverse N2, ARM64     | 1     | 75.0  | 67.7        | 1.1   |
-| Neoverse N2, ARM64     | 4     | 30.5  | 18.8        | 1.6   |
+| Model        | x86-64, 1 core  | x86-64, 4 cores | ARM64, 1 core   | ARM64, 4 cores  |
+|--------------|-----------------|-----------------|-----------------|-----------------|
+| `minilm`     | 36 / 29 (1.2)   | 24 / 16 (1.5)   | 73 / 67 (1.1)   | 30 / 18 (1.6)   |
+| `bge`        | 73 / 58 (1.3)   | 48 / 32 (1.5)   | 147 / 133 (1.1) | 60 / 37 (1.6)   |
+| `distilbert` | 133 / 111 (1.2) | 79 / 62 (1.3)   | 267 / 241 (1.1) | 91 / 63 (1.4)   |
+| `bert`       | 314 / 277 (1.1) | 172 / 151 (1.1) | 648 / 604 (1.1) | 202 / 156 (1.3) |
 
-The x86-64 processor has AVX-512, which works on 16 numbers at once. `onnxruntime` uses it, while gonet still used AVX2
-with 8 numbers. This probably explains most of the difference on one core. gonet now has loops for AVX-512 too, which we
-have not measured yet.
+- **On x86-64,** gonet takes 1.1 to 1.5 times as long. Both use AVX-512, the instructions for 16 numbers at once. This
+  processor does them in two halves, so they are hardly faster than AVX2.
+- **Newer processors** do them in one step, and `onnxruntime` gains more there. On an AMD EPYC 9V45, all-MiniLM-L6-v2 took
+  14 ms on one core with `onnxruntime`, and 33 ms with gonet, which only used AVX2 then. We have not measured gonet with
+  AVX-512 on such a processor yet.
+- **On ARM64,** gonet takes 1.1 times as long on one core, and 1.3 to 1.6 times on four.
 
 A service with many requests uses all cores anyway. With 16 requests at once, eight cores handled 340 to 410 texts of 64
 word parts per second with all-MiniLM-L6-v2, against 120 one after the other.

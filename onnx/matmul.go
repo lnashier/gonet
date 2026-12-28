@@ -97,6 +97,17 @@ const (
 // single batch needs more.
 var maxStrips = 1 << 24
 
+// rowOffsets and columnOffsets say where each line of a strip starts, for strips
+// of a and b.
+var rowOffsets, columnOffsets = lineOffsets(tileRows), lineOffsets(tileColumns)
+
+func lineOffsets(width int) (offsets [blockDepth]int) {
+	for i := range offsets {
+		offsets[i] = i * width
+	}
+	return offsets
+}
+
 // strips holds a matrix, cut into strips. Each has depth steps.
 type strips struct {
 	values []float32
@@ -130,6 +141,16 @@ func (p *multiplication) run() {
 			for _, t := range p.batches[from:to] {
 				multiplyPlain(p.dst[t.dst*p.rows*p.columns:][:p.rows*p.columns], p.a[t.a*p.rows*p.inner:][:p.rows*p.inner],
 					p.b[t.b*p.inner*p.columns:][:p.inner*p.columns], p.columns)
+			}
+		})
+		return
+	}
+	if useVectors && p.rows == 1 && p.prepared != nil && p.prepared.values != nil {
+		n := roundUp(p.columns, tileColumns) / tileColumns
+		cpu.Parallel(cpu.Cores(n, work, minWork), n, func(from, to int) {
+			for i := from; i < to; i++ {
+				strip := p.prepared.values[i*p.inner*tileColumns:][:p.inner*tileColumns]
+				addLines(p.dst[i*tileColumns:min((i+1)*tileColumns, p.columns)], strip, p.a[:p.inner])
 			}
 		})
 		return
@@ -241,12 +262,94 @@ func addTile(dst []float32, stride int, a, b []float32, depth, rows, columns int
 		multiplyTile(dst, stride, a, b, depth)
 		return
 	}
+	if useVectors && depth > 0 {
+		if 4*rows <= tileRows {
+			addRows(dst, stride, a, b, depth, rows, columns)
+			return
+		}
+		if 4*columns <= tileColumns {
+			addColumns(dst, stride, a, b, depth, rows, columns)
+			return
+		}
+	}
 	var tile [maxTileRows * maxTileColumns]float32
-	multiplyTile(tile[:], tileColumns, a, b, depth)
+	if useVectors && rows <= partRows && depth > 0 {
+		a, b = a[:depth*tileRows], b[:depth*tileColumns]
+		multiplyPartVector(&tile[0], tileColumns, &a[0], &b[0], depth)
+	} else {
+		multiplyTile(tile[:], tileColumns, a, b, depth)
+	}
 	for r := range rows {
 		row := dst[r*stride:][:columns]
 		for c, v := range tile[r*tileColumns:][:columns] {
 			row[c] += v
+		}
+	}
+}
+
+// addRows and addColumns are addTile for few rows or columns. They compute one
+// after the other, and not the whole tile.
+
+func addRows(dst []float32, stride int, a, b []float32, depth, rows, columns int) {
+	for r := range rows {
+		var factors [blockDepth]float32
+		for k := range depth {
+			factors[k] = a[k*tileRows+r]
+		}
+		var sums [maxTileColumns + imageLanes]float32
+		sumLines(&sums, b[:depth*tileColumns], factors[:depth])
+		to := dst[r*stride:][:columns]
+		for c, v := range sums[:columns] {
+			to[c] += v
+		}
+	}
+}
+
+func addColumns(dst []float32, stride int, a, b []float32, depth, rows, columns int) {
+	for c := range columns {
+		var factors [blockDepth]float32
+		for k := range depth {
+			factors[k] = b[k*tileColumns+c]
+		}
+		var sums [maxTileColumns + imageLanes]float32
+		sumLines(&sums, a[:depth*tileRows], factors[:depth])
+		for r, v := range sums[:rows] {
+			dst[r*stride+c] += v
+		}
+	}
+}
+
+// addLines adds the sum of all lines of a strip, multiplied by their factors, to
+// dst, which can be shorter than a line.
+func addLines(dst, strip, factors []float32) {
+	width := len(strip) / len(factors)
+	for start := 0; start < len(factors); start += blockDepth {
+		depth := min(blockDepth, len(factors)-start)
+		var sums [maxTileColumns + imageLanes]float32
+		sumLines(&sums, strip[start*width:][:depth*width], factors[start:][:depth])
+		for i, v := range sums[:len(dst)] {
+			dst[i] += v
+		}
+	}
+}
+
+// sumLines multiplies each line of a strip by its factor, and adds them up.
+func sumLines(sums *[maxTileColumns + imageLanes]float32, strip, factors []float32) {
+	width := len(strip) / len(factors)
+	n := roundUp(width, imageLanes)
+	offsets := &rowOffsets
+	if width == tileColumns {
+		offsets = &columnOffsets
+	}
+	// The last lines have too few values after them to read n.
+	safe := 0
+	if len(strip) >= n {
+		safe = (len(strip)-n)/width + 1
+		sumProductsVector(&sums[0], &strip[0], n, &offsets[0], &factors[0], safe, 0)
+	}
+	for k := safe; k < len(factors); k++ {
+		for i, v := range strip[k*width:][:width] {
+			sums[i] += v * factors[k]
 		}
 	}
 }

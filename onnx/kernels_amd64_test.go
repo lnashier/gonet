@@ -35,7 +35,7 @@ func TestVersions(t *testing.T) {
 				"MultiplyTile": TestMultiplyTile, "MatMul": TestMatMul, "PrepareWeights": TestPrepareWeights, "RunOnCores": TestRunOnCores,
 				"Gelu": TestGeluList, "Sigmoid": TestSigmoidList, "Softmax": TestSoftmaxList, "Mish": TestMish,
 				"MatMulInteger": TestMatMulInteger, "ConvInteger": TestConvInteger,
-				"SumProducts": TestSumProducts, "PreparedConvolution": TestPreparedConvolution, "KeepConvolution": TestKeepConvolution,
+				"SumProducts": TestSumProducts, "OnePoint": TestOnePoint, "Convolution": TestConvolution, "PreparedConvolution": TestPreparedConvolution, "KeepConvolution": TestKeepConvolution,
 			} {
 				t.Run(name, test)
 			}
@@ -58,6 +58,7 @@ func BenchmarkVersions(b *testing.B) {
 		b.Run(name, func(b *testing.B) {
 			b.Run("MatMul", BenchmarkMatMul)
 			b.Run("Functions", BenchmarkFunctions)
+			b.Run("Convolution", BenchmarkConvolution)
 			b.Run("Images", BenchmarkImages)
 		})
 	}

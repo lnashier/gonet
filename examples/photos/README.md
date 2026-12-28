@@ -46,18 +46,38 @@ December 27, 2026:
 
 | Model                              | Use              | Size   | gonet, 1 core | onnxruntime, 1 core | gonet, 8 cores | onnxruntime, 8 cores |
 |------------------------------------|------------------|--------|---------------|---------------------|----------------|----------------------|
-| `mobilenetv4`: MobileNetV4 small   | recognize        | 15 MB  | 9             | 8                   | 5              | 2                    |
+| `mobilenetv4`: MobileNetV4 small   | recognize        | 15 MB  | 7             | 8                   | 5              | 2                    |
 | `efficientnet`: EfficientNet-Lite4 | recognize        | 52 MB  | 54            | 62                  | 20             | 18                   |
 | `resnet50`: ResNet-50              | recognize        | 102 MB | 115           | 99                  | 28             | 26                   |
 | `yolos`: YOLOS tiny                | find objects     | 26 MB  | 64            | 61                  | 29             | 19                   |
 | `dinov2`: DINOv2 small             | compare images   | 88 MB  | 167           | 150                 | 49             | 26                   |
 | `vit`: ViT base                    | recognize        | 347 MB | 423           | 398                 | 90             | 61                   |
 
+- **MobileNetV4** has become faster since then, so its times with gonet are from December 28.
 - **On one core, gonet is about as fast:** between 14% faster and 16% slower.
 - **On eight cores, it depends on the model.** EfficientNet-Lite4 and ResNet-50 take 7 to 8% longer, and the others 1.5 to 2.8
   times as long. The work of a small model like MobileNetV4 comes in many short pieces, and Go needs time to wake up the other
   cores for each.
 - **The results are the same,** except for rounding: the largest difference is 0.002% of the largest value.
+
+**On servers,** we measured with the workflow "Compare with onnxruntime" on December 28, 2026, on an AMD EPYC 9V74 (x86-64)
+and a Neoverse N2 (ARM64). GitHub's servers are shared, so these times vary. Each cell has the milliseconds of gonet and
+of `onnxruntime`, and how many times as long gonet takes:
+
+| Model          | x86-64, 1 core  | x86-64, 4 cores | ARM64, 1 core   | ARM64, 4 cores  |
+|----------------|-----------------|-----------------|-----------------|-----------------|
+| `mobilenetv4`  | 10 / 3.7 (2.7)  | 7.9 / 2.0 (4.0) | 14 / 12 (1.2)   | 8.0 / 3.8 (2.1) |
+| `efficientnet` | 55 / 28 (1.9)   | 35 / 14 (2.4)   | 87 / 91 (1.0)   | 36 / 28 (1.3)   |
+| `resnet50`     | 113 / 75 (1.5)  | 64 / 38 (1.7)   | 200 / 182 (1.1) | 70 / 53 (1.3)   |
+| `yolos`        | 60 / 50 (1.2)   | 42 / 36 (1.2)   | 117 / 110 (1.1) | 52 / 40 (1.3)   |
+| `dinov2`       | 154 / 120 (1.3) | 90 / 63 (1.4)   | 315 / 276 (1.1) | 109 / 75 (1.5)  |
+| `vit`          | 379 / 340 (1.1) | 202 / 190 (1.1) | 805 / 743 (1.1) | 237 / 192 (1.2) |
+
+- **On x86-64,** YOLOS, DINOv2 and ViT take 1.1 to 1.4 times as long, and ResNet-50 1.5 to 1.7 times. The gap is larger for
+  EfficientNet-Lite4, with 1.9 to 2.4 times, and for MobileNetV4, with 2.7 to 4 times. Both should be faster now, because we
+  have since improved the loops that they need most. We have not measured them again on a server.
+- **On ARM64,** all six take between 4% less and 17% more time on one core. On four cores, they take 1.2 to 1.5 times as
+  long, and MobileNetV4 2.1 times.
 
 ## Compare them yourself
 

@@ -219,11 +219,34 @@ func (c *convolving) allChannels() {
 	depth := c.weights.depth
 	stripsA := roundUp(c.filters, tileRows) / tileRows
 	stripsB := roundUp(outPoints, tileColumns) / tileColumns
+	if useVectors && points == 1 && outPoints == 1 && c.size == [2]int{1, 1} {
+		c.onePoint(stripsA)
+		return
+	}
+
+	// For a window with several points, first copy the channels.
+	var l layout
+	var copied []float32
+	if len(c.x) > 0 && c.size != [2]int{1, 1} {
+		l = c.newLayout(maxTileColumns)
+		channels := len(c.x) / points
+		// Unusual settings could need much more memory than the image.
+		if size := saturated(l.size, channels); size <= 8*len(c.x)+1<<16 {
+			memory := getBuffer(size)
+			defer buffers.Put(memory)
+			copied = *memory
+			cpu.Parallel(cpu.Cores(channels, size, minSimple), channels, func(from, to int) {
+				for i := from; i < to; i++ {
+					l.copy(copied[i*l.size:][:l.size], c.x[i*points:][:points])
+				}
+			})
+		}
+	}
 
 	// Each core takes some strips of points, for one group of one image.
 	n := c.images * c.groups * stripsB
 	cpu.Parallel(cpu.Cores(n, saturated(len(c.dst), depth), minWork), n, func(from, to int) {
-		cut := getBuffer(stripsAtOnce * min(depth, blockDepth) * tileColumns)
+		cut := getBuffer(stripsAtOnce*min(depth, blockDepth)*tileColumns + tileColumns)
 		defer buffers.Put(cut)
 		for from < to {
 			group, first := from/stripsB, from%stripsB
@@ -240,7 +263,12 @@ func (c *convolving) allChannels() {
 				steps := min(blockDepth, depth-k)
 				size := steps * tileColumns
 				for j := range count {
-					cutPoints(c, (*cut)[j*size:][:size], x, 0, (first+j)*tileColumns, min(tileColumns, outPoints-(first+j)*tileColumns), k)
+					at := (first + j) * tileColumns
+					if copied != nil {
+						l.cut((*cut)[j*size:][:size+tileColumns], copied[group*c.depth*l.size:], at, min(tileColumns, outPoints-at), k, steps)
+					} else {
+						cutPoints(c, (*cut)[j*size:][:size], x, 0, at, min(tileColumns, outPoints-at), k)
+					}
 				}
 				blockStrips := blockRows / tileRows
 				for block := 0; block < stripsA; block += blockStrips {
@@ -357,84 +385,187 @@ func fill[T any](dst []T, v T) {
 // imageLanes is how many values the assembly loops for images take at once.
 const imageLanes = 16
 
+// onePoint is allChannels for images with one point and filters of the same
+// size, as at the end of many models. Then a filter needs only one sum.
+func (c *convolving) onePoint(stripsA int) {
+	depth, n := c.depth, c.images*c.groups*stripsA
+	cpu.Parallel(cpu.Cores(n, len(c.dst)*depth, minWork), n, func(from, to int) {
+		for i := from; i < to; i++ {
+			group, strip := i/stripsA, i%stripsA
+			first := group*c.filters + strip*tileRows
+			for f := first; f < min(first+tileRows, (group+1)*c.filters); f++ {
+				c.start(f, 0, 1)
+			}
+			dst := c.dst[first:min(first+tileRows, (group+1)*c.filters)]
+			weights := c.weights.values[(i%(c.groups*stripsA))*depth*tileRows:][:depth*tileRows]
+			addLines(dst, weights, c.x[group*depth:][:depth])
+			limitList(dst, dst, c.low, c.high)
+		}
+	})
+}
+
+// layout describes copies of channels with empty points around them, which need
+// no checks at the edges. If the window moves several points at a time, every
+// line is split into parts with the points that belong together. Each part has
+// slack at its end, because the loops read a bit more.
+type layout struct {
+	*convolving
+	part, line, size int   // how many values a part, a line and a channel have
+	offsets          []int // for each point of the window, from the start of the window
+}
+
+func (c *convolving) newLayout(slack int) layout {
+	step := c.step[1]
+	l := layout{convolving: c, offsets: make([]int, c.size[0]*c.size[1])}
+	l.part = (c.image[1]+c.before[1]+c.after[1]+step-1)/step + slack
+	l.line = l.part * step
+	l.size = saturated(l.line, c.image[0]+c.before[0]+c.after[0])
+	for i := range l.offsets {
+		column := i % c.size[1] * c.spread[1]
+		l.offsets[i] = i/c.size[1]*c.spread[0]*l.line + column%step*l.part + column/step
+	}
+	return l
+}
+
+// copy writes a channel to dst, which has any content before.
+func (l layout) copy(dst, x []float32) {
+	step, before, width := l.step[1], l.before[1], l.image[1]
+	clear(dst[:l.before[0]*l.line])
+	clear(dst[(l.before[0]+l.image[0])*l.line:])
+	for row := range l.image[0] {
+		dst := dst[(row+l.before[0])*l.line:][:l.line]
+		src := x[row*width:][:width]
+		if step == 1 {
+			clear(dst[:before])
+			copy(dst[before:], src)
+			clear(dst[before+width:])
+			continue
+		}
+		clear(dst)
+		if step == 2 {
+			splitPairs(dst[before%2*l.part+before/2:], dst[(before+1)%2*l.part+(before+1)/2:], src)
+			continue
+		}
+		for first := range min(step, len(src)) {
+			column := before + first
+			to := dst[column%step*l.part+column/step:]
+			for k, at := 0, first; at < len(src); k, at = k+1, at+step {
+				to[k] = src[at]
+			}
+		}
+	}
+}
+
+// splitPairs writes every other value of src to a, and the rest to b.
+func splitPairs(a, b, src []float32) {
+	n := len(src) / 2
+	a, b = a[:len(src)-n], b[:n]
+	i := 0
+	if useVectors && n >= 8 {
+		i = n / 8 * 8
+		splitVector(&a[0], &b[0], &src[0], i)
+	}
+	for ; i < n; i++ {
+		a[i], b[i] = src[2*i], src[2*i+1]
+	}
+	if len(a) > n {
+		a[n] = src[2*n]
+	}
+}
+
+// cut is cutPoints for channels that are already copied. It can write up to
+// tileColumns values after the strip.
+func (l layout) cut(dst, copied []float32, from, count, start, steps int) {
+	window := len(l.offsets)
+	channel, k := start/window, start%window
+	row, column := from/l.out[1], from%l.out[1]
+	first := row*l.step[0]*l.line + column
+	single := column+count <= l.out[1] // most strips are in one row
+	for ; steps > 0; steps-- {
+		x := copied[channel*l.size+l.offsets[k]:]
+		copyColumns(dst, x[first:])
+		if !single {
+			for at, line := l.out[1]-column, (row+1)*l.step[0]*l.line; at < count; at, line = at+l.out[1], line+l.step[0]*l.line {
+				copyColumns(dst[at:], x[line:])
+			}
+		}
+		dst = dst[tileColumns:]
+		if k++; k == window {
+			k = 0
+			channel++
+		}
+	}
+}
+
 // eachChannel computes a convolution whose filters see one channel each.
 func (c *convolving) eachChannel(weights []float32) {
 	points, count := c.image[0]*c.image[1], c.size[0]*c.size[1]
 	n := c.images * c.groups * c.filters
+	l := c.newLayout(imageLanes)
+	reach := slices.Max(l.offsets)
 	cpu.Parallel(cpu.Cores(n, saturated(len(c.dst), count), minWork), n, func(from, to int) {
-		// A copy of each channel with empty points around it needs no checks at
-		// the edges. If the window moves several points at a time, every line is
-		// split into parts with the points that belong together.
-		step := c.step[1]
-		width := c.image[1] + c.before[1] + c.after[1]
-		part := (width+step-1)/step + imageLanes // the assembly loops read a bit more
-		line := part * step
-		rows := c.image[0] + c.before[0] + c.after[0]
-		copied := getBuffer(rows * line)
+		copied := getBuffer(l.size)
 		defer buffers.Put(copied)
-		clear(*copied)
-
-		offsets := make([]int, count)
-		for i := range offsets {
-			column := i % c.size[1] * c.spread[1]
-			offsets[i] = i/c.size[1]*c.spread[0]*line + column%step*part + column/step
-		}
 		before := -1
 		for i := from; i < to; i++ {
 			if channel := i / c.filters; channel != before {
 				before = channel
-				x := c.x[channel*points:][:points]
-				for row := range c.image[0] {
-					dst := (*copied)[(row+c.before[0])*line:][:line]
-					src := x[row*c.image[1]:][:c.image[1]]
-					if step == 1 {
-						copy(dst[c.before[1]:], src)
-						continue
-					}
-					for first := range min(step, len(src)) {
-						column := c.before[1] + first
-						to := dst[column%step*part+column/step:]
-						for k, at := 0, first; at < len(src); k, at = k+1, at+step {
-							to[k] = src[at]
-						}
-					}
+				l.copy(*copied, c.x[channel*points:][:points])
+			}
+			dst := c.channel(i)
+			offset := float32(0)
+			if c.offsets != nil {
+				offset = c.offsets[i%len(c.offsets)]
+			}
+			filter := weights[i%(c.groups*c.filters)*count:][:count]
+			row, width := 0, c.out[1]
+			if size := roundUp(width, imageLanes); useVectors && size <= len(dst) {
+				// Up to the last rows, there is room in dst to write more than
+				// a row, which the next one replaces. These calls need no
+				// checks of their own, which matters for small images.
+				fits := (len(dst)-size)/width + 1
+				_ = (*copied)[(fits-1)*c.step[0]*l.line+reach:][:size]
+				for ; row < fits; row++ {
+					sumProductsVector(&dst[row*width], &(*copied)[row*c.step[0]*l.line], size, &l.offsets[0], &filter[0], count, offset)
 				}
 			}
-			c.start(i, 0, c.out[0]*c.out[1])
-			dst := c.channel(i)
-			filter := weights[i%(c.groups*c.filters)*count:][:count]
-			for row := range c.out[0] {
-				sumProducts(dst[row*c.out[1]:][:c.out[1]], (*copied)[row*c.step[0]*line:], offsets, filter)
+			for ; row < c.out[0]; row++ {
+				sumProducts(dst[row*width:], width, (*copied)[row*c.step[0]*l.line:], l.offsets, filter, offset)
 			}
 			c.finish(i, 0, len(dst))
 		}
 	})
 }
 
-// sumProducts adds the products of weights with values of x to dst. For value i
-// of dst, those are at i plus each of the offsets. x must have imageLanes values
-// more than needed.
-func sumProducts(dst, x []float32, offsets []int, weights []float32) {
+// sumProducts writes n values to dst: start plus the products of weights with
+// values of x. For value i, those are at i plus each of the offsets. x must have
+// imageLanes values more than needed. If dst is longer than n, up to imageLanes
+// values after them can change.
+func sumProducts(dst []float32, n int, x []float32, offsets []int, weights []float32, start float32) {
 	weights = weights[:len(offsets)]
 	if !useVectors {
+		dst = dst[:n]
+		fill(dst, start)
 		for k, offset := range offsets {
 			w := weights[k]
-			for i, v := range x[offset:][:len(dst)] {
+			for i, v := range x[offset:][:n] {
 				dst[i] += w * v
 			}
 		}
 		return
 	}
-	_ = x[slices.Max(offsets):][:roundUp(len(dst), imageLanes)]
-	n := len(dst) / imageLanes * imageLanes
-	if n > 0 {
-		sumProductsVector(&dst[0], &x[0], n, &offsets[0], &weights[0], len(offsets))
+	size := roundUp(n, imageLanes)
+	_ = x[slices.Max(offsets):][:size]
+	if size > len(dst) {
+		size -= imageLanes
 	}
-	if n < len(dst) {
+	if size > 0 {
+		sumProductsVector(&dst[0], &x[0], size, &offsets[0], &weights[0], len(offsets), start)
+	}
+	if size < n {
 		var last [imageLanes]float32
-		copy(last[:], dst[n:])
-		sumProductsVector(&last[0], &x[n], imageLanes, &offsets[0], &weights[0], len(offsets))
-		copy(dst[n:], last[:])
+		sumProductsVector(&last[0], &x[size], imageLanes, &offsets[0], &weights[0], len(offsets), start)
+		copy(dst[size:n], last[:])
 	}
 }
 

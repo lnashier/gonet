@@ -10,5 +10,10 @@ const tileRows, tileColumns = 8, 12
 
 const maxTileRows, maxTileColumns = tileRows, tileColumns
 
+// There is no faster way for tiles with few rows.
+const partRows = 0
+
+func multiplyPartVector(*float32, int, *float32, *float32, int) { panic("not available") }
+
 // Every arm64 processor has the instructions that the kernel uses.
 var useVectors = true

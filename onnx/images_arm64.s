@@ -5,33 +5,106 @@
 // As in kernels_arm64.s, WORD gives the code of instructions that the Go
 // assembler does not know, and the comments name them.
 
-// func sumProductsVector(dst, x *float32, n int, offsets *int, weights *float32, count int)
-TEXT ·sumProductsVector(SB), NOSPLIT, $0-48
-	MOVD dst+0(FP), R0
-	MOVD x+8(FP), R1
-	MOVD n+16(FP), R2
-	MOVD offsets+24(FP), R3
-	MOVD weights+32(FP), R4
-	MOVD count+40(FP), R5
+// func sumProductsVector(dst, x *float32, n int, offsets *int, weights *float32, count int, start float32)
+TEXT ·sumProductsVector(SB), NOSPLIT, $0-52
+	MOVD  dst+0(FP), R0
+	MOVD  x+8(FP), R1
+	MOVD  n+16(FP), R2
+	MOVD  offsets+24(FP), R3
+	MOVD  weights+32(FP), R4
+	MOVD  count+40(FP), R5
+	FMOVS start+48(FP), F17
+	VDUP  V17.S[0], V17.S4
 
 loop:
-	VLD1 (R0), [V0.S4, V1.S4, V2.S4, V3.S4]
+	// Four groups of sums, which the processor can add independently: V0 to V3,
+	// V4 to V7, V24 to V27 and V28 to V31.
+	VORR V17.B16, V17.B16, V0.B16
+	VORR V17.B16, V17.B16, V1.B16
+	VORR V17.B16, V17.B16, V2.B16
+	VORR V17.B16, V17.B16, V3.B16
+	VEOR V4.B16, V4.B16, V4.B16
+	VEOR V5.B16, V5.B16, V5.B16
+	VEOR V6.B16, V6.B16, V6.B16
+	VEOR V7.B16, V7.B16, V7.B16
+	VEOR V24.B16, V24.B16, V24.B16
+	VEOR V25.B16, V25.B16, V25.B16
+	VEOR V26.B16, V26.B16, V26.B16
+	VEOR V27.B16, V27.B16, V27.B16
+	VEOR V28.B16, V28.B16, V28.B16
+	VEOR V29.B16, V29.B16, V29.B16
+	VEOR V30.B16, V30.B16, V30.B16
+	VEOR V31.B16, V31.B16, V31.B16
 	MOVD R3, R6
 	MOVD R4, R7
 	MOVD R5, R8
+	CMP  $4, R8
+	BLT  rest
+
+four:
+	VLD1.P 16(R7), [V16.S4]
+	MOVD.P 8(R6), R9
+	ADD    R9<<2, R1, R9
+	VLD1   (R9), [V20.S4, V21.S4, V22.S4, V23.S4]
+	WORD   $0x4F901280 // FMLA V0.4S, V20.4S, V16.S[0]
+	WORD   $0x4F9012A1 // FMLA V1.4S, V21.4S, V16.S[0]
+	WORD   $0x4F9012C2 // FMLA V2.4S, V22.4S, V16.S[0]
+	WORD   $0x4F9012E3 // FMLA V3.4S, V23.4S, V16.S[0]
+	MOVD.P 8(R6), R9
+	ADD    R9<<2, R1, R9
+	VLD1   (R9), [V20.S4, V21.S4, V22.S4, V23.S4]
+	WORD   $0x4FB01284 // FMLA V4.4S, V20.4S, V16.S[1]
+	WORD   $0x4FB012A5 // FMLA V5.4S, V21.4S, V16.S[1]
+	WORD   $0x4FB012C6 // FMLA V6.4S, V22.4S, V16.S[1]
+	WORD   $0x4FB012E7 // FMLA V7.4S, V23.4S, V16.S[1]
+	MOVD.P 8(R6), R9
+	ADD    R9<<2, R1, R9
+	VLD1   (R9), [V20.S4, V21.S4, V22.S4, V23.S4]
+	WORD   $0x4F901A98 // FMLA V24.4S, V20.4S, V16.S[2]
+	WORD   $0x4F901AB9 // FMLA V25.4S, V21.4S, V16.S[2]
+	WORD   $0x4F901ADA // FMLA V26.4S, V22.4S, V16.S[2]
+	WORD   $0x4F901AFB // FMLA V27.4S, V23.4S, V16.S[2]
+	MOVD.P 8(R6), R9
+	ADD    R9<<2, R1, R9
+	VLD1   (R9), [V20.S4, V21.S4, V22.S4, V23.S4]
+	WORD   $0x4FB01A9C // FMLA V28.4S, V20.4S, V16.S[3]
+	WORD   $0x4FB01ABD // FMLA V29.4S, V21.4S, V16.S[3]
+	WORD   $0x4FB01ADE // FMLA V30.4S, V22.4S, V16.S[3]
+	WORD   $0x4FB01AFF // FMLA V31.4S, V23.4S, V16.S[3]
+	SUB    $4, R8
+	CMP    $4, R8
+	BGE    four
+
+	// Add up the groups.
+	WORD $0x4E24D400 // FADD V0.4S, V0.4S, V4.4S
+	WORD $0x4E25D421 // FADD V1.4S, V1.4S, V5.4S
+	WORD $0x4E26D442 // FADD V2.4S, V2.4S, V6.4S
+	WORD $0x4E27D463 // FADD V3.4S, V3.4S, V7.4S
+	WORD $0x4E3CD718 // FADD V24.4S, V24.4S, V28.4S
+	WORD $0x4E3DD739 // FADD V25.4S, V25.4S, V29.4S
+	WORD $0x4E3ED75A // FADD V26.4S, V26.4S, V30.4S
+	WORD $0x4E3FD77B // FADD V27.4S, V27.4S, V31.4S
+	WORD $0x4E38D400 // FADD V0.4S, V0.4S, V24.4S
+	WORD $0x4E39D421 // FADD V1.4S, V1.4S, V25.4S
+	WORD $0x4E3AD442 // FADD V2.4S, V2.4S, V26.4S
+	WORD $0x4E3BD463 // FADD V3.4S, V3.4S, V27.4S
+
+rest:
+	CBZ R8, done
 
 point:
 	MOVD.P  8(R6), R9
 	ADD     R9<<2, R1, R9
-	VLD1    (R9), [V4.S4, V5.S4, V6.S4, V7.S4]
+	VLD1    (R9), [V20.S4, V21.S4, V22.S4, V23.S4]
 	VLD1R.P 4(R7), [V16.S4]
-	WORD $0x4E30CC80 // FMLA V0.4S, V4.4S, V16.4S
-	WORD $0x4E30CCA1 // FMLA V1.4S, V5.4S, V16.4S
-	WORD $0x4E30CCC2 // FMLA V2.4S, V6.4S, V16.4S
-	WORD $0x4E30CCE3 // FMLA V3.4S, V7.4S, V16.4S
+	WORD    $0x4E30CE80 // FMLA V0.4S, V20.4S, V16.4S
+	WORD    $0x4E30CEA1 // FMLA V1.4S, V21.4S, V16.4S
+	WORD    $0x4E30CEC2 // FMLA V2.4S, V22.4S, V16.4S
+	WORD    $0x4E30CEE3 // FMLA V3.4S, V23.4S, V16.4S
 	SUBS    $1, R8
 	BNE     point
 
+done:
 	VST1.P [V0.S4, V1.S4, V2.S4, V3.S4], 64(R0)
 	ADD    $64, R1
 	SUBS   $16, R2
@@ -60,5 +133,23 @@ loop:
 	WORD $0x4EB1F463 // FMIN V3.4S, V3.4S, V17.4S
 	VST1.P [V0.S4, V1.S4, V2.S4, V3.S4], 64(R0)
 	SUBS   $16, R2
+	BNE    loop
+	RET
+
+// func splitVector(a, b, src *float32, n int)
+TEXT ·splitVector(SB), NOSPLIT, $0-32
+	MOVD a+0(FP), R0
+	MOVD b+8(FP), R1
+	MOVD src+16(FP), R2
+	MOVD n+24(FP), R3
+
+loop:
+	VLD2.P 32(R2), [V0.S4, V1.S4]
+	VLD2.P 32(R2), [V2.S4, V3.S4]
+	VST1.P [V0.S4], 16(R0)
+	VST1.P [V1.S4], 16(R1)
+	VST1.P [V2.S4], 16(R0)
+	VST1.P [V3.S4], 16(R1)
+	SUBS   $8, R3
 	BNE    loop
 	RET

@@ -60,14 +60,18 @@ func imageShape(images, channels int, size [2]int, dimensions int) []int {
 
 func TestConvolution(t *testing.T) {
 	rng := rand.New(rand.NewPCG(1, 12))
-	for range 400 {
+	for i := range 500 {
 		dimensions := 1 + rng.IntN(2)
-		image := [2]int{1, 1 + rng.IntN(12)}
+		largest, most := 12, 3
+		if i%5 == 0 {
+			largest, most = 45, 20 // for whole tiles
+		}
+		image := [2]int{1, 1 + rng.IntN(largest)}
 		if dimensions == 2 {
-			image[0] = 1 + rng.IntN(12)
+			image[0] = 1 + rng.IntN(largest)
 		}
 		w, settings := randomWindow(rng, image, dimensions)
-		groups, depth, each, images := 1+rng.IntN(3), 1+rng.IntN(3), 1+rng.IntN(3), 1+rng.IntN(2)
+		groups, depth, each, images := 1+rng.IntN(3), 1+rng.IntN(3), 1+rng.IntN(most), 1+rng.IntN(2)
 		channels, count := groups*depth, groups*each
 		points, filterPoints := image[0]*image[1], w.size[0]*w.size[1]
 		x := Floats(randomFloats(rng, images*channels*points), imageShape(images, channels, image, dimensions)...)

@@ -12,16 +12,20 @@ import (
 func TestSumProducts(t *testing.T) {
 	rng := rand.New(rand.NewPCG(1, 20))
 	for n := 1; n < 70; n++ {
-		for _, count := range []int{1, 2, 9} {
+		for _, count := range []int{1, 2, 4, 9, 15} {
 			offsets := make([]int, count)
 			for i := range offsets {
 				offsets[i] = rng.IntN(100)
 			}
 			x, weights, dst := randomFloats(rng, 200+imageLanes), randomFloats(rng, count), randomFloats(rng, n+3)
 			got := slices.Clone(dst)
-			sumProducts(got[:n], x, offsets, weights)
+			start := dst[0]
+			sumProducts(got[:n], n, x, offsets, weights, start)
 			for i, v := range dst {
 				want := float64(v)
+				if i < n {
+					want = float64(start)
+				}
 				for k, offset := range offsets {
 					if i < n {
 						want += float64(x[offset+i]) * float64(weights[k])
@@ -184,5 +188,84 @@ func TestKeepConvolution(t *testing.T) {
 		if got := operatorsOf(t, f.build("y")); got != want {
 			t.Errorf("%s: got %s, want %s", steps, got, want)
 		}
+	}
+}
+
+// TestOnePoint compares images with a single point with larger ones, whose first
+// point must have the same result.
+func TestOnePoint(t *testing.T) {
+	rng := rand.New(rand.NewPCG(1, 33))
+	for _, c := range [][3]int{{30, 700, 1}, {48, 20, 2}, {13, 5, 1}} {
+		filters, depth, groups := c[0], c[1], c[2]
+		f := newFile("x:float").constant("w", bytesOf(randomFloats(rng, filters*depth)), 1, uint64(filters), uint64(depth), 1, 1).
+			constant("b", bytesOf(randomFloats(rng, filters)), 1, uint64(filters))
+		m := mustLoad(t, f.step(fmt.Sprintf("a = Conv:group=%d(x, w, b)", groups)).step("y = Relu(a)").build("y"))
+		channels := 2 * groups * depth
+		x := randomFloats(rng, channels)
+		wide := make([]float32, 0, channels*20)
+		for _, v := range x {
+			wide = append(append(wide, v), randomFloats(rng, 19)...)
+		}
+		got, err := m.Run(t.Context(), map[string]Tensor{"x": Floats(x, 2, groups*depth, 1, 1)})
+		if err != nil {
+			t.Fatal(err)
+		}
+		want, err := m.Run(t.Context(), map[string]Tensor{"x": Floats(wide, 2, groups*depth, 4, 5)})
+		if err != nil {
+			t.Fatal(err)
+		}
+		for i, v := range got["y"].Floats() {
+			if w := want["y"].Floats()[i*20]; math.Abs(float64(v-w)) > 2e-4 {
+				t.Fatalf("%v, value %d: got %v, want %v", c, i, v, w)
+			}
+		}
+	}
+}
+
+func TestSplitPairs(t *testing.T) {
+	for n := range 70 {
+		src := randomFloats(rand.New(rand.NewPCG(1, 31)), n)
+		a, b := make([]float32, n+2), make([]float32, n+2)
+		splitPairs(a, b, src)
+		for i, v := range src {
+			if got := [2][]float32{a, b}[i%2][i/2]; got != v {
+				t.Fatalf("%d values, value %d: got %v, want %v", n, i, got, v)
+			}
+		}
+		if a[(n+1)/2] != 0 || b[n/2] != 0 {
+			t.Fatalf("%d values: wrote too many", n)
+		}
+	}
+}
+
+// BenchmarkConvolution measures layers as models for images have them. The
+// numbers are the filters, the channels that each one sees, the size of the
+// filters, the step, and the size of the image.
+func BenchmarkConvolution(b *testing.B) {
+	rng := rand.New(rand.NewPCG(1, 32))
+	for _, c := range [][5]int{
+		{32, 3, 3, 2, 224}, {32, 32, 3, 2, 112}, {64, 64, 3, 1, 56},
+		{192, 64, 1, 1, 28}, {96, 192, 1, 1, 14}, {512, 128, 1, 1, 7}, {1280, 960, 1, 1, 1},
+		{96, 1, 3, 1, 56}, {192, 1, 5, 2, 28}, {192, 1, 3, 1, 14}, {512, 1, 5, 1, 7},
+	} {
+		filters, depth, size, step, image := c[0], c[1], c[2], c[3], c[4]
+		groups := 1
+		if depth == 1 {
+			groups = filters
+		}
+		w, x := randomFloats(rng, filters*depth*size*size), Floats(randomFloats(rng, groups*depth*image*image), 1, groups*depth, image, image)
+		m := mustLoad(b, newFile("x:float").constant("w", bytesOf(w), 1, uint64(filters), uint64(depth), uint64(size), uint64(size)).
+			step(fmt.Sprintf("y = Conv:group=%d;strides=%d,%[2]d;pads=%d,%[3]d,%[3]d,%[3]d(x, w)", groups, step, size/2)).build("y"))
+		b.Run(fmt.Sprintf("%d,%d,%d,%d,%d", filters, depth, size, step, image), func(b *testing.B) {
+			points := 0
+			for b.Loop() {
+				out, err := m.run(b.Context(), map[string]Tensor{"x": x})
+				if err != nil {
+					b.Fatal(err)
+				}
+				points = len(out["y"].floats)
+			}
+			b.ReportMetric(float64(points*depth*size*size)*float64(b.N)/float64(b.Elapsed().Nanoseconds()), "products/ns")
+		})
 	}
 }

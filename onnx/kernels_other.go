@@ -8,6 +8,11 @@ const tileRows, tileColumns = 8, 12
 
 const maxTileRows, maxTileColumns = tileRows, tileColumns
 
+// There is no faster way for tiles with few rows.
+const partRows = 0
+
+func multiplyPartVector(*float32, int, *float32, *float32, int) { panic("not available") }
+
 const useVectors = false
 
 func multiplyTileVector(*float32, int, *float32, *float32, int) { panic("not available") }
@@ -16,10 +21,12 @@ func expVector(dst, src *float32, n int, offset float32) float32 { panic("not av
 
 func geluVector(dst, src *float32, n int) { panic("not available") }
 
-func sumProductsVector(*float32, *float32, int, *int, *float32, int) { panic("not available") }
+func sumProductsVector(*float32, *float32, int, *int, *float32, int, float32) { panic("not available") }
 
 func limitVector(dst, x *float32, n int, low, high float32) { panic("not available") }
 
 func sigmoidVector(dst, src *float32, n int) { panic("not available") }
 
 func mishVector(dst, src *float32, n int) { panic("not available") }
+
+func splitVector(a, b, src *float32, n int) { panic("not available") }

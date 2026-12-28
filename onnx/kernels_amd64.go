@@ -19,21 +19,35 @@ var tileRows, tileColumns = 6, 16
 
 const maxTileRows, maxTileColumns = 12, 32
 
+// partRows is how many rows multiplyPartVector computes, or 0 without it. Models
+// often have a multiple of 8 filters or columns, which leaves 4 or 8 rows.
+var partRows = 0
+
 func init() { setWide(cpu.AVX512) }
 
 // setWide chooses between AVX-512 and AVX2. Weights that were prepared before
 // cannot be used any more.
 func setWide(wide bool) {
-	useWide, tileRows, tileColumns = wide, 6, 16
+	useWide, tileRows, tileColumns, partRows = wide, 6, 16, 0
 	if wide {
-		tileRows, tileColumns = maxTileRows, maxTileColumns
+		tileRows, tileColumns, partRows = maxTileRows, maxTileColumns, 8
 	}
+	rowOffsets, columnOffsets = lineOffsets(tileRows), lineOffsets(tileColumns)
 }
 
 // The following are the versions for AVX-512. The others go on to them.
 
 //go:noescape
 func multiplyTileWide(dst *float32, stride int, a, b *float32, depth int)
+
+// multiplyPartWide is multiplyTileWide for the first partRows rows.
+//
+//go:noescape
+func multiplyPartWide(dst *float32, stride int, a, b *float32, depth int)
+
+func multiplyPartVector(dst *float32, stride int, a, b *float32, depth int) {
+	multiplyPartWide(dst, stride, a, b, depth)
+}
 
 //go:noescape
 func expWide(dst, src *float32, n int, offset float32) (sum float32)
@@ -48,4 +62,4 @@ func sigmoidWide(dst, src *float32, n int)
 func mishWide(dst, src *float32, n int)
 
 //go:noescape
-func sumProductsWide(dst, x *float32, n int, offsets *int, weights *float32, count int)
+func sumProductsWide(dst, x *float32, n int, offsets *int, weights *float32, count int, start float32)
