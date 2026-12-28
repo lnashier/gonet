@@ -110,8 +110,10 @@ We suggest starting with this in an example, and moving it into the SDK once we 
 - **One core:** 0.86 to 1.16 times the time of `onnxruntime`, better than our goal of 1.3.
 - **Eight cores:** 1.1 to 1.9 times for five models, within our goal of 2.5. MobileNetV4, the smallest one, takes 2.8 times as
   long, 5 ms instead of 2.
-- **x86-64:** 1.4 to 2 times on one core of an Intel Xeon 6975P-C for five models, and 2.3 times for MobileNetV4. All miss
-  our goal.
+- **x86-64 with AVX2:** 1.1 to 1.2 times on one core of an AMD EPYC 7763 for YOLOS, DINOv2 and ViT, which meets our goal. The
+  others miss it: ResNet-50 takes 1.4 times as long, EfficientNet-Lite4 1.6 times and MobileNetV4 2 times.
+- **x86-64 with AVX-512:** 1.4 to 2 times on one core of an Intel Xeon 6975P-C for five models, and 2.3 times for MobileNetV4,
+  before our latest changes.
 - **Where MobileNetV4 lost its time,** measured on an Apple M1 Max:
   - Filters that move two points at a time collected their points one by one. Now every line is first split into its even
     and odd points. The three layers with larger filters take 2.3 ms instead of 3.2.
@@ -122,8 +124,8 @@ We suggest starting with this in an example, and moving it into the SDK once we 
   All changes together save about a fifth of the time on the M1 Max: 7 ms instead of 9. On a Neoverse N2, MobileNetV4 now
   takes 0.97 times the time of `onnxruntime` on one core, before 1.17.
 - **After that,** filters that see one channel each still gained nothing from AVX-512. Now they compute four rows at once, so
-  that each weight is read once for all four. These layers take 8 to 23% less time on an M1 Max. The times on servers are
-  from before this change.
+  that each weight is read once for all four. These layers take 8 to 23% less time on an M1 Max. We have not
+  measured them with AVX-512 yet.
 
 **Models that find objects,** compared later in the same way, with a photo of two people. Times are in milliseconds:
 

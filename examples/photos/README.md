@@ -60,22 +60,25 @@ December 27, 2026:
   cores for each.
 - **The results are the same,** except for rounding: the largest difference is 0.002% of the largest value.
 
-**On servers,** we measured with the workflow "Compare with onnxruntime" on December 28, 2026, on an Intel Xeon 6975P-C
-(x86-64) and a Neoverse N2 (ARM64). GitHub's servers are shared, so these times vary. Each cell has the milliseconds of
-gonet and of `onnxruntime`, and how many times as long gonet takes:
+**On servers,** we measured with the workflow "Compare with onnxruntime" on December 28, 2026. GitHub's servers are shared, so
+these times vary. Each cell has the milliseconds of gonet and of `onnxruntime`, and how many times as long gonet takes:
 
-| Model          | x86-64, 1 core  | x86-64, 4 cores | ARM64, 1 core   | ARM64, 4 cores  |
-|----------------|-----------------|-----------------|-----------------|-----------------|
-| `mobilenetv4`  | 5.8 / 2.5 (2.3) | 5.5 / 1.6 (3.4) | 12 / 12 (1.0)   | 6.8 / 3.8 (1.8) |
-| `efficientnet` | 36 / 18 (2.0)   | 28 / 9.8 (2.8)  | 80 / 91 (0.9)   | 33 / 28 (1.2)   |
-| `resnet50`     | 73 / 45 (1.6)   | 48 / 25 (1.9)   | 192 / 182 (1.1) | 66 / 53 (1.2)   |
-| `yolos`        | 49 / 36 (1.4)   | 40 / 28 (1.4)   | 117 / 110 (1.1) | 52 / 40 (1.3)   |
-| `dinov2`       | 114 / 73 (1.6)  | 75 / 41 (1.8)   | 311 / 276 (1.1) | 108 / 75 (1.4)  |
-| `vit`          | 279 / 207 (1.4) | 157 / 107 (1.5) | 800 / 738 (1.1) | 236 / 191 (1.2) |
+| Model          | EPYC, 1 core    | EPYC, 4 cores   | Xeon, 1 core    | Xeon, 4 cores   | Neoverse, 1 core | Neoverse, 4 cores |
+|----------------|-----------------|-----------------|-----------------|-----------------|------------------|-------------------|
+| `mobilenetv4`  | 8.9 / 4.5 (2.0) | 7.1 / 2.4 (3.0) | 5.8 / 2.5 (2.3) | 5.5 / 1.6 (3.4) | 11 / 12 (0.9)    | 6.5 / 3.8 (1.7)   |
+| `efficientnet` | 55 / 35 (1.6)   | 34 / 18 (1.9)   | 36 / 18 (2.0)   | 28 / 9.8 (2.8)  | 77 / 90 (0.9)    | 32 / 27 (1.2)     |
+| `resnet50`     | 128 / 90 (1.4)  | 70 / 45 (1.6)   | 73 / 45 (1.6)   | 48 / 25 (1.9)   | 189 / 181 (1.0)  | 65 / 52 (1.2)     |
+| `yolos`        | 66 / 61 (1.1)   | 45 / 45 (1.0)   | 49 / 36 (1.4)   | 40 / 28 (1.4)   | 111 / 110 (1.0)  | 48 / 40 (1.2)     |
+| `dinov2`       | 170 / 143 (1.2) | 97 / 74 (1.3)   | 114 / 73 (1.6)  | 75 / 41 (1.8)   | 299 / 274 (1.1)  | 100 / 75 (1.3)    |
+| `vit`          | 428 / 390 (1.1) | 227 / 198 (1.1) | 279 / 207 (1.4) | 157 / 107 (1.5) | 788 / 737 (1.1)  | 229 / 191 (1.2)   |
 
-- **On x86-64,** gonet takes 1.4 to 2 times as long on one core, and 1.4 to 2.8 times on four. MobileNetV4 takes 2.3 and
-  3.4 times as long.
-- **On ARM64,** gonet takes between 12% less and 13% more time on one core. On four cores, it takes 1.2 to 1.8 times as long.
+- **AMD EPYC 7763:** x86-64 with AVX2, the instructions for 8 numbers at once.
+- **Intel Xeon 6975P-C:** x86-64 with AVX-512, for 16 numbers at once. We measured it before our latest changes, which should
+  make gonet a bit faster there too.
+- **Neoverse N2:** ARM64.
+
+On one core of the ARM64 server, gonet takes between 15% less and 9% more time. On x86-64, YOLOS, DINOv2 and ViT take 1.1 to
+1.2 times as long with AVX2, and the others 1.4 to 2 times. With AVX-512, and mostly on four cores too, the gap is larger.
 
 ## Compare them yourself
 
