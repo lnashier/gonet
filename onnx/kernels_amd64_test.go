@@ -32,7 +32,7 @@ func TestVersions(t *testing.T) {
 		setWide(v.wide)
 		t.Run(v.name, func(t *testing.T) {
 			for name, test := range map[string]func(*testing.T){
-				"MultiplyTile": TestMultiplyTile, "MatMul": TestMatMul, "PrepareWeights": TestPrepareWeights, "RunOnCores": TestRunOnCores,
+				"MultiplyTile": TestMultiplyTile, "MatMul": TestMatMul, "PrepareWeights": TestPrepareWeights, "Fold": TestFold, "RunOnCores": TestRunOnCores,
 				"Gelu": TestGeluList, "Sigmoid": TestSigmoidList, "Softmax": TestSoftmaxList, "Mish": TestMish,
 				"MatMulInteger": TestMatMulInteger, "ConvInteger": TestConvInteger,
 				"SumProducts": TestSumProducts, "OnePoint": TestOnePoint, "Convolution": TestConvolution, "PreparedConvolution": TestPreparedConvolution, "KeepConvolution": TestKeepConvolution,

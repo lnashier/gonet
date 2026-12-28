@@ -102,8 +102,8 @@ func TestSimplify(t *testing.T) {
 
 func TestFold(t *testing.T) {
 	rng := rand.New(rand.NewPCG(1, 10))
-	w := randomFloats(rng, 20*30)
-	f := newFile("x:float:00").constant("w", bytesOf(w), 1, 30, 20).constant("bad", bytesOf(w[:3]), 1, 3).
+	w := randomFloats(rng, 20*40)
+	f := newFile("x:float:00").constant("w", bytesOf(w), 1, 40, 20).constant("bad", bytesOf(w[:3]), 1, 3).
 		step("t = Transpose(w)").step("y = MatMul(x, t)")
 	m := mustLoad(t, f.build("y"))
 	if len(m.steps) != 1 || m.constants[m.steps[0].inputs[1]].prepared == nil {
@@ -114,7 +114,7 @@ func TestFold(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	turned := permute(&Tensor{shape: []int{30, 20}, floats: w}, []int{1, 0})
+	turned := permute(&Tensor{shape: []int{40, 20}, floats: w}, []int{1, 0})
 	if i := differs(got["y"].Floats(), slowMatMul(t, &x, turned), 1e-4); i >= 0 {
 		t.Errorf("value %d is wrong", i)
 	}
@@ -127,7 +127,7 @@ func TestFold(t *testing.T) {
 			t.Errorf("constant output is wrong, error %v", err)
 		}
 	}
-	if _, err := mustLoad(t, newFile().constant("w", bytesOf(w), 1, 600).step("y = Reshape(w, w)").build("y")).Run(t.Context(), nil); err == nil {
+	if _, err := mustLoad(t, newFile().constant("w", bytesOf(w), 1, 800).step("y = Reshape(w, w)").build("y")).Run(t.Context(), nil); err == nil {
 		t.Error("no error for a wrong step with constants")
 	}
 }
