@@ -60,24 +60,22 @@ December 27, 2026:
   cores for each.
 - **The results are the same,** except for rounding: the largest difference is 0.002% of the largest value.
 
-**On servers,** we measured with the workflow "Compare with onnxruntime" on December 28, 2026, on an AMD EPYC 9V74 (x86-64)
-and a Neoverse N2 (ARM64). GitHub's servers are shared, so these times vary. Each cell has the milliseconds of gonet and
-of `onnxruntime`, and how many times as long gonet takes:
+**On servers,** we measured with the workflow "Compare with onnxruntime" on December 28, 2026, on an Intel Xeon 6975P-C
+(x86-64) and a Neoverse N2 (ARM64). GitHub's servers are shared, so these times vary. Each cell has the milliseconds of
+gonet and of `onnxruntime`, and how many times as long gonet takes:
 
 | Model          | x86-64, 1 core  | x86-64, 4 cores | ARM64, 1 core   | ARM64, 4 cores  |
 |----------------|-----------------|-----------------|-----------------|-----------------|
-| `mobilenetv4`  | 10 / 3.7 (2.7)  | 7.9 / 2.0 (4.0) | 14 / 12 (1.2)   | 8.0 / 3.8 (2.1) |
-| `efficientnet` | 55 / 28 (1.9)   | 35 / 14 (2.4)   | 87 / 91 (1.0)   | 36 / 28 (1.3)   |
-| `resnet50`     | 113 / 75 (1.5)  | 64 / 38 (1.7)   | 200 / 182 (1.1) | 70 / 53 (1.3)   |
-| `yolos`        | 60 / 50 (1.2)   | 42 / 36 (1.2)   | 117 / 110 (1.1) | 52 / 40 (1.3)   |
-| `dinov2`       | 154 / 120 (1.3) | 90 / 63 (1.4)   | 315 / 276 (1.1) | 109 / 75 (1.5)  |
-| `vit`          | 379 / 340 (1.1) | 202 / 190 (1.1) | 805 / 743 (1.1) | 237 / 192 (1.2) |
+| `mobilenetv4`  | 5.8 / 2.5 (2.3) | 5.5 / 1.6 (3.4) | 12 / 12 (1.0)   | 6.8 / 3.8 (1.8) |
+| `efficientnet` | 36 / 18 (2.0)   | 28 / 9.8 (2.8)  | 80 / 91 (0.9)   | 33 / 28 (1.2)   |
+| `resnet50`     | 73 / 45 (1.6)   | 48 / 25 (1.9)   | 192 / 182 (1.1) | 66 / 53 (1.2)   |
+| `yolos`        | 49 / 36 (1.4)   | 40 / 28 (1.4)   | 117 / 110 (1.1) | 52 / 40 (1.3)   |
+| `dinov2`       | 114 / 73 (1.6)  | 75 / 41 (1.8)   | 311 / 276 (1.1) | 108 / 75 (1.4)  |
+| `vit`          | 279 / 207 (1.4) | 157 / 107 (1.5) | 800 / 738 (1.1) | 236 / 191 (1.2) |
 
-- **On x86-64,** YOLOS, DINOv2 and ViT take 1.1 to 1.4 times as long, and ResNet-50 1.5 to 1.7 times. The gap is larger for
-  EfficientNet-Lite4, with 1.9 to 2.4 times, and for MobileNetV4, with 2.7 to 4 times. Both should be faster now, because we
-  have since improved the loops that they need most. We have not measured them again on a server.
-- **On ARM64,** all six take between 4% less and 17% more time on one core. On four cores, they take 1.2 to 1.5 times as
-  long, and MobileNetV4 2.1 times.
+- **On x86-64,** gonet takes 1.4 to 2 times as long on one core, and 1.4 to 2.8 times on four. MobileNetV4 takes 2.3 and
+  3.4 times as long.
+- **On ARM64,** gonet takes between 12% less and 13% more time on one core. On four cores, it takes 1.2 to 1.8 times as long.
 
 ## Compare them yourself
 

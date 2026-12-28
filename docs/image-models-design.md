@@ -110,8 +110,8 @@ We suggest starting with this in an example, and moving it into the SDK once we 
 - **One core:** 0.86 to 1.16 times the time of `onnxruntime`, better than our goal of 1.3.
 - **Eight cores:** 1.1 to 1.9 times for five models, within our goal of 2.5. MobileNetV4, the smallest one, takes 2.8 times as
   long, 5 ms instead of 2.
-- **x86-64:** 1.1 to 1.5 times on one core of an AMD EPYC 9V74 for four models. EfficientNet-Lite4 takes 1.9 times and
-  MobileNetV4 2.7 times as long, which misses our goal.
+- **x86-64:** 1.4 to 2 times on one core of an Intel Xeon 6975P-C for five models, and 2.3 times for MobileNetV4. All miss
+  our goal.
 - **Where MobileNetV4 lost its time,** measured on an Apple M1 Max:
   - Filters that move two points at a time collected their points one by one. Now every line is first split into its even
     and odd points. The three layers with larger filters take 2.3 ms instead of 3.2.
@@ -119,8 +119,10 @@ We suggest starting with this in an example, and moving it into the SDK once we 
     Now there are four groups.
   - The last layers have images with one point. gonet computed whole tiles for them, and threw most of the values away.
 
-  All changes together save about a fifth of the time: 7 ms instead of 9. With our AVX2 loops under emulation, it is a sixth.
-  We have not measured them on an x86-64 server yet.
+  All changes together save about a fifth of the time on the M1 Max: 7 ms instead of 9. On a Neoverse N2, MobileNetV4 now
+  takes 0.97 times the time of `onnxruntime` on one core, before 1.17.
+- **What is still slow on x86-64:** filters that see one channel each gain nothing from AVX-512, and lose up to 12% for small
+  images. For filters of 3 x 3 points that move two points at a time, preparing the points takes much of the time.
 
 **Models that find objects,** compared later in the same way, with a photo of two people. Times are in milliseconds:
 

@@ -128,9 +128,8 @@ Each step is a separate change with its own tests.
   much from itself with other settings. So the example now compares relative to the largest value.
 - **One core:** 0.96 to 1.11 times the time of `onnxruntime`, better than our goal of 1.3.
 - **Eight cores:** 1.7 to 2.5 times. Our goal was 2, which only bert-base-uncased meets.
-- **x86-64:** 1.1 to 1.3 times on one core of an AMD EPYC 9V74, and 1.1 to 1.5 times on four. An AMD EPYC 9V45 has faster
-  AVX-512, and `onnxruntime` gains more from that. There, all-MiniLM-L6-v2 took 2.3 times as long with our loops for AVX2.
-  We have not measured our loops for AVX-512 on it yet.
+- **x86-64:** 1.3 to 1.5 times on one core of an Intel Xeon 6975P-C, which misses our goal, and 1.5 to 2 times on four. On an
+  AMD EPYC 9V74, whose AVX-512 is slower, it was 1.1 to 1.3 times and 1.1 to 1.5 times.
 
 ## Decisions
 

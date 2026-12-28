@@ -338,8 +338,8 @@ When `ctx` is done, for example because a user has gone, `Run` stops early.
 
 We tested all-MiniLM-L6-v2, bge-small-en-v1.5, DistilBERT and bert-base-uncased. Their results match `onnxruntime`, and
 on one core of an Apple M1 Max, they take 4% less to 11% more time for a text of 128 word parts. On eight cores, they
-take about twice as long. On an x86-64 server with four cores, they take 1.1 to 1.5 times as long; see
-[the comparison](examples/embeddings/README.md#results).
+take about twice as long. On an x86-64 server, they take 1.3 to 1.5 times as long on one core, and up to
+twice as long on four; see [the comparison](examples/embeddings/README.md#results).
 
 - **The limit,** 256 above, is how many word parts of a text to read. Use the one that the model was trained with; its
   description usually says. `batch.Cut` tells you which texts were longer.
@@ -389,8 +389,8 @@ outputs, err := model.Run(ctx, map[string]onnx.Tensor{
 
 We tested MobileNetV4, EfficientNet-Lite4, ResNet-50, YOLOS, DINOv2 and ViT. Their results match `onnxruntime`. On one
 core of an Apple M1 Max, they take between 14% less and 16% more time; MobileNetV4 needs 7 ms for a photo. On eight cores, they
-take 1.1 to 2.8 times as long. On x86-64 servers, small models like MobileNetV4 are up to 4 times as slow; see
-[the comparison](examples/photos/README.md#results).
+take 1.1 to 2.8 times as long. On an x86-64 server, they take 1.4 to 3.4 times as long, small models
+the longest; see [the comparison](examples/photos/README.md#results).
 
 - **Photos to numbers:** `pixels` changes the size of photos exactly as Pillow does, the library that most models were
   trained with, and turns photos from phones upright. It reads the settings of models like ResNet, ViT, CLIP and DINOv2.
