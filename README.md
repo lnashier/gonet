@@ -156,9 +156,9 @@ records and uses all cores.
 - **Values** can be strings, numbers, bools, your own types based on them, `json.Number`, and pointers to all of these.
 - **Codes** such as 8001 can be categories, also as numbers. Keep codes that can start with a zero as strings, because the
   number 1234 is not the postal code "01234".
-- **Missing values** are `nil`, nil pointers, NaN, empty strings and columns that are not in the record. If a column has missing
-  values in the training data, the network can learn what they mean. Otherwise a missing number counts as average, and a
-  missing category as unknown.
+- **Missing values** are `nil`, nil pointers, NaN, empty strings and columns that are not in the record. If a column has
+  missing values in the training data, the network can learn what they mean. Otherwise a missing number counts as
+  average, and a missing category as unknown.
 - **New categories** are accepted and count as unknown. Categories are compared exactly, so "us" and "US" are different.
 - **Rare categories:** set `MinCount` to treat categories below that count as unknown. This keeps the network small. Each
   category is one more input, and `encoder.Size()` tells how many there are. If it is surprisingly large, a column with
@@ -425,8 +425,8 @@ times as long, small models the longest; see [the comparison](examples/photos/RE
   network while `Fit` trains it. To retrain without downtime, train `nn.Clone()` and then switch to it.
 - **Errors:** check them with `errors.Is` against `ErrConfig`, `ErrShape`, `ErrValue`, `ErrModel`, `ErrUnsupported` and
   `ErrDiverged`. `ErrShape` and `ErrValue` mean that the data is wrong, so a service can answer those with status 400.
-- **CPU:** `Fit`, `Evaluate`, `PredictBatch`, `PredictRecords` and `Run` in package `onnx` use several cores when there is enough work, up to
-  `GOMAXPROCS`. `Predict` and `PredictRecord` use one.
+- **CPU:** `Fit`, `Evaluate`, `PredictBatch`, `PredictRecords` and `Run` in package `onnx` use several cores when there
+  is enough work, up to `GOMAXPROCS`. `Predict` and `PredictRecord` use one.
 - **Vector instructions:** on ARM64, and on x86-64 with AVX2, the innermost loops are written in Go assembly; `onnx` also
   has some for AVX-512. This needs no cgo. In `gonet`, it does not change any result, and in `onnx` only by rounding.
   Build with `-tags purego` to use ordinary Go everywhere.
@@ -453,6 +453,8 @@ The [fraud example](examples/fraud/README.md#score-a-transaction) has a small HT
   mistakes that make results look better than they are.
 - [Text search](examples/embeddings/README.md): finds texts by meaning with a language model, and compares four models with
   `onnxruntime`.
+- [Recipes to cooking steps](examples/recipes/README.md): takes instructions apart, with a language model in `onnx` and a
+  network that labels words.
 - [Photo recognition](examples/photos/README.md): says what is in a photo with an image model, and compares six models with
   `onnxruntime`.
 - [OR, XOR, sine and handwritten digits](examples/feedforward/README.md): small examples for each kind of task.
