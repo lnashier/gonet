@@ -21,7 +21,7 @@ jobs:
     env:
       GOTOOLCHAIN: local
       # On Windows, looking for races would need a C compiler.
-      RACE: ${{ runner.os != 'Windows' && '-race' || '' }}
+      RACE: ${{ matrix.os != 'windows-latest' && '-race' || '' }}
     steps:
       - uses: actions/checkout@v7
       - uses: actions/setup-go@v7
