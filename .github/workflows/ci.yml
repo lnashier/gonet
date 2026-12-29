@@ -12,8 +12,47 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        os: [ubuntu-latest, ubuntu-24.04-arm] # x86-64 and ARM64
+        # x86-64, ARM64, ARM64 and x86-64
+        os: [ubuntu-latest, ubuntu-24.04-arm, macos-latest, windows-latest]
     runs-on: ${{ matrix.os }}
+    defaults:
+      run:
+        shell: bash # on Windows too
+    env:
+      GOTOOLCHAIN: local
+      # On Windows, looking for races would need a C compiler.
+      RACE: ${{ runner.os != 'Windows' && '-race' || '' }}
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-go@v7
+        with:
+          go-version: stable
+          cache-dependency-path: "**/go.sum"
+      - name: Vet
+        run: go vet ./...
+      - name: Show the processor
+        if: runner.os == 'Linux'
+        run: |
+          lscpu | grep 'Model name'
+          grep -owE 'avx2|avx512f|avx512_vnni|asimddp|i8mm' /proc/cpuinfo | sort -u | xargs
+      - name: Test
+        run: go test $RACE ./...
+      - name: Test without assembly
+        run: go test -tags purego ./...
+      - name: Vet and test examples
+        run: |
+          for example in examples/*/; do
+            echo "$example"
+            (cd "$example" && go vet ./... && go test $RACE ./...)
+          done
+      - name: Compare speed with and without assembly
+        if: runner.os == 'Linux'
+        run: |
+          go test -run '^$' -bench . -benchtime 0.3s . ./onnx
+          go test -run '^$' -bench . -benchtime 0.3s -tags purego . ./onnx
+
+  check:
+    runs-on: ubuntu-latest
     env:
       GOTOOLCHAIN: local
     steps:
@@ -28,41 +67,47 @@ jobs:
           if [ -n "$large" ]; then echo "Larger than 256 KB:"; echo "$large"; exit 1; fi
       - name: Check formatting
         run: test -z "$(gofmt -l . | tee /dev/stderr)"
-      - name: Vet
-        run: go vet ./...
-      - name: Show the processor
+      - name: Install staticcheck and govulncheck
         run: |
-          lscpu | grep 'Model name'
-          grep -owE 'avx2|avx512f|avx512_vnni|asimddp|i8mm' /proc/cpuinfo | sort -u | xargs
-      - name: Test
-        run: go test -race ./...
-      - name: Test without assembly
-        run: go test -tags purego ./...
-      - name: Compare speed with and without assembly
+          go install honnef.co/go/tools/cmd/staticcheck@v0.8.2
+          go install golang.org/x/vuln/cmd/govulncheck@v1.11.0
+      - name: Look for mistakes with staticcheck
+        if: always()
         run: |
-          go test -run '^$' -bench . -benchtime 0.3s . ./onnx
-          go test -run '^$' -bench . -benchtime 0.3s -tags purego . ./onnx
-      - name: Vet examples
-        working-directory: examples/feedforward
-        run: go vet ./...
-      - name: Build examples
-        working-directory: examples/feedforward
-        run: go build -o /dev/null .
-      - name: Vet fraud example
-        working-directory: examples/fraud
-        run: go vet ./...
-      - name: Test fraud example
-        working-directory: examples/fraud
-        run: go test -race ./...
-      - name: Vet text search example
-        working-directory: examples/embeddings
-        run: go vet ./...
-      - name: Test text search example
-        working-directory: examples/embeddings
-        run: go test -race ./...
-      - name: Vet photo example
-        working-directory: examples/photos
-        run: go vet ./...
-      - name: Test photo example
-        working-directory: examples/photos
-        run: go test -race ./...
+          staticcheck ./...
+          GOARCH=arm64 staticcheck ./...
+          staticcheck -tags purego ./...
+          for example in examples/*/; do
+            echo "$example"
+            (cd "$example" && staticcheck ./...)
+          done
+      - name: Look for known vulnerabilities with govulncheck
+        if: always()
+        run: |
+          govulncheck ./...
+          for example in examples/*/; do
+            echo "$example"
+            (cd "$example" && govulncheck ./...)
+          done
+
+  fuzz:
+    runs-on: ubuntu-latest
+    env:
+      GOTOOLCHAIN: local
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-go@v7
+        with:
+          go-version: stable
+          cache-dependency-path: "**/go.sum"
+      - name: Run each fuzz test for 20 seconds
+        run: |
+          for package in $(go list ./...); do
+            for test in $(go test -list '^Fuzz' "$package" | grep '^Fuzz'); do
+              echo "$package $test"
+              go test -run '^$' -fuzz "^$test\$" -fuzztime 20s "$package"
+            done
+          done
+      - name: Show the input that failed
+        if: failure()
+        run: git ls-files --others -- '*/testdata/fuzz/*' 'testdata/fuzz/*' | xargs -r tail -n +1

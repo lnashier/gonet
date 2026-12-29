@@ -207,6 +207,10 @@ func TestSaveFile(t *testing.T) {
 	if err := os.Chmod(name, 0o600); err != nil {
 		t.Fatal(err)
 	}
+	before, err := os.Stat(name) // Windows only knows whether a file can be written
+	if err != nil {
+		t.Fatal(err)
+	}
 	link := filepath.Join(dir, "current.json")
 	if err := os.Symlink(name, link); err != nil {
 		t.Skip("no symbolic links:", err)
@@ -218,8 +222,10 @@ func TestSaveFile(t *testing.T) {
 	if info, err := os.Lstat(link); err != nil || info.Mode()&fs.ModeSymlink == 0 {
 		t.Errorf("the link was replaced (err %v)", err)
 	}
-	if info, err := os.Stat(name); err != nil || info.Mode().Perm() != 0o600 {
-		t.Errorf("permissions = %v (err %v), want 0600", info.Mode().Perm(), err)
+	if info, err := os.Stat(name); err != nil {
+		t.Error(err)
+	} else if info.Mode() != before.Mode() {
+		t.Errorf("permissions = %v, want %v", info.Mode(), before.Mode())
 	}
 
 	// A failed save leaves the old file alone. NaN cannot be written as JSON.

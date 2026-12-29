@@ -2,6 +2,8 @@
 
 package onnx
 
+//lint:file-ignore U1000 only the assembly calls the versions for AVX-512
+
 import "github.com/lnashier/gonet/internal/cpu"
 
 // lanes is how many values a vector register of AVX2 holds. The functions for

@@ -32,6 +32,9 @@ We keep gonet small. A change fits well if it:
    go test -race ./...
    ```
 
+   CI runs the tests on Linux, macOS and Windows. It also runs `staticcheck`, `govulncheck`, and each fuzz test for 20
+   seconds.
+
    The examples are separate modules, so run `go vet ./...` and `go test ./...` in `examples/fraud`,
    `examples/embeddings`, `examples/photos` and `examples/feedforward` too.
 

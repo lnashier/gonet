@@ -22,7 +22,7 @@ import (
 
 // file builds a model from lines such as "y = Add(x, one)". Inputs are given as
 // "name:kind:shape", where a size of 0 may vary.
-type file struct{ graph, model onnxfile.Message }
+type file struct{ graph onnxfile.Message }
 
 func newFile(inputs ...string) *file {
 	f := &file{}

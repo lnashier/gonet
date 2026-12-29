@@ -4,6 +4,8 @@ import "math"
 
 // functionConstants are the numbers that the assembly versions of expList and
 // geluList need, in this order.
+//
+//lint:ignore U1000 only the assembly uses it
 var functionConstants = [...]float32{
 	1 / math.Ln2,
 	0.693359375, -2.12194440e-4, // together ln 2, with more digits than one number has

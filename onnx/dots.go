@@ -234,7 +234,8 @@ func multiplyDots(in []*Tensor) (*Tensor, error) {
 			for c := range t.scales {
 				t.scales[c] = scales[min(j*dotColumns+c, len(scales)-1)]
 			}
-			for s := first; s < min(stripsA, first+block); s++ {
+			for k := range min(stripsA-first, block) {
+				s := first + k
 				t.writeTile(out.floats[s*dotRows*columns+j*dotColumns:], columns, cut, s, b.values[j*size:], b.zero,
 					min(dotRows, rows-s*dotRows), min(dotColumns, columns-j*dotColumns))
 			}
