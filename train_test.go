@@ -7,6 +7,7 @@ import (
 	"math/rand/v2"
 	"slices"
 	"testing"
+	"time"
 )
 
 var xor = Dataset{
@@ -193,7 +194,10 @@ func TestFitReportsEpochs(t *testing.T) {
 	var numbers []int
 	result := fit(t, nn, xor, TrainConfig{
 		Loss: BinaryCrossEntropy, Optimizer: Adam{}, Epochs: 3,
-		OnEpoch: func(e Epoch) { numbers = append(numbers, e.Number) },
+		OnEpoch: func(e Epoch) {
+			numbers = append(numbers, e.Number)
+			time.Sleep(20 * time.Millisecond) // the clock of Windows is too coarse for three epochs
+		},
 	})
 	if !slices.Equal(numbers, []int{1, 2, 3}) || result.Epochs != 3 || result.BestEpoch != 3 || result.StoppedEarly || result.Duration <= 0 {
 		t.Errorf("epochs = %v, result = %+v", numbers, result)
