@@ -454,7 +454,8 @@ The [fraud example](examples/fraud/README.md#score-a-transaction) has a small HT
 - [Text search](examples/embeddings/README.md): finds texts by meaning with a language model, and compares four models with
   `onnxruntime`.
 - [Recipes to cooking steps](examples/recipes/README.md): takes instructions apart, with a language model in `onnx` and a
-  network that labels words. [A version for phones](examples/recipes/phone/README.md) has only 75 KB.
+  network that labels words. [A version for phones](examples/recipes/phone/README.md) has only 75 KB, and
+  [a guide](examples/recipes/TRAIN.md) explains how we train both.
 - [Photo recognition](examples/photos/README.md): says what is in a photo with an image model, and compares six models with
   `onnxruntime`.
 - [OR, XOR, sine and handwritten digits](examples/feedforward/README.md): small examples for each kind of task.

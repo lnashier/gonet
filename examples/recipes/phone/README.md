@@ -15,6 +15,8 @@ go run ./phone steps recipe.txt
 This downloads 0.5 MB: 300 recipes with labeled words. Read [who may use them](../README.md#the-data) first. Training takes
 about 3 seconds on an Apple M1 Max, and about 1 GB of memory. The model is in `bin/tiny.model`.
 
+[TRAIN.md](../TRAIN.md) explains step by step how the training works.
+
 ## Results
 
 |                                                    | With a language model | For phones |

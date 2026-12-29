@@ -6,6 +6,8 @@ words are actions, foods, tools, times and amounts, and ordinary Go code turns t
 There is also [a version for phones](phone/README.md): 75 KB instead of 94 MB, without a language model, and slightly more
 accurate. This one shows how to combine a language model with a network of your own.
 
+[TRAIN.md](TRAIN.md) explains step by step how we train both.
+
 ## Run it
 
 ```shell
