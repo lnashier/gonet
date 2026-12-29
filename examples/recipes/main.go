@@ -5,7 +5,6 @@ package main
 
 import (
 	"context"
-	"encoding/json"
 	"errors"
 	"flag"
 	"fmt"
@@ -13,9 +12,10 @@ import (
 	"io/fs"
 	"os"
 	"os/signal"
-	"strings"
 
 	"github.com/lnashier/gonet"
+	"recipes/cooking"
+	"recipes/corpus"
 )
 
 const (
@@ -56,7 +56,7 @@ func run(ctx context.Context, args []string, in io.Reader, out io.Writer) error 
 		if err != nil {
 			return err
 		}
-		recipes, err := readCorpus(folder)
+		recipes, err := corpus.Read(folder)
 		if err != nil {
 			return err
 		}
@@ -74,9 +74,9 @@ func run(ctx context.Context, args []string, in io.Reader, out io.Writer) error 
 		if err != nil {
 			return err
 		}
-		return test(out, l, testing)
+		return cooking.Test(ctx, out, l.label, testing)
 	case "steps":
-		text, err := readRecipe(in, flags.Args())
+		text, err := cooking.ReadRecipe(in, flags.Args())
 		if err != nil {
 			return err
 		}
@@ -88,45 +88,15 @@ func run(ctx context.Context, args []string, in io.Reader, out io.Writer) error 
 		if err != nil {
 			return err
 		}
-		steps, err := l.steps(ctx, text)
+		steps, err := cooking.Steps(ctx, l.label, text)
 		if err != nil {
 			return err
 		}
 		if *asJSON {
-			e := json.NewEncoder(out)
-			e.SetIndent("", "  ")
-			return e.Encode(steps)
+			return cooking.WriteJSON(out, steps)
 		}
-		printSteps(out, steps)
+		cooking.PrintSteps(out, steps)
 		return nil
 	}
 	return fmt.Errorf("unknown command %q, want download, train, test or steps", args[0])
-}
-
-// maxText limits a recipe to 1 MB.
-const maxText = 1 << 20
-
-func readRecipe(in io.Reader, names []string) (string, error) {
-	if len(names) > 1 {
-		return "", errors.New("steps takes one file, or the text on its input")
-	}
-	if len(names) == 1 {
-		f, err := os.Open(names[0])
-		if err != nil {
-			return "", err
-		}
-		defer f.Close()
-		in = f
-	}
-	text, err := io.ReadAll(io.LimitReader(in, maxText+1))
-	if err != nil {
-		return "", err
-	}
-	if len(text) > maxText {
-		return "", errors.New("the recipe is larger than 1 MB")
-	}
-	if strings.TrimSpace(string(text)) == "" {
-		return "", errors.New("the recipe is empty")
-	}
-	return string(text), nil
 }

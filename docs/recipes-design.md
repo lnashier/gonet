@@ -52,7 +52,9 @@ The rule links each action to the next one, and everything else to the action be
 
 - **Labels** are best for actions and times (0.89), foods (0.86) and tools (0.81). Amounts (0.67) and states such as
   "golden" (0.64) are worse; the corpus has few amounts, because it leaves out the list of ingredients.
-- **MiniLM helps with labels:** 0.81 instead of 0.78 on one split. For links, it made no difference.
+- **MiniLM helps with labels:** 0.81 instead of 0.78 on one split. For links, it made no difference. Later, we found that
+  more inputs for the spelling help more: [the version for phones](../examples/recipes/phone/README.md) gets 0.85 without
+  MiniLM, and 0.86 with it.
 - **Training** takes 3 to 9 seconds for each network on an Apple M1 Max.
 - **We measured links on correct labels.** With labels from the network, they will be worse.
 

@@ -3,6 +3,9 @@
 This example takes the text of a recipe apart, into short steps that you can follow one by one. A gonet network says which
 words are actions, foods, tools, times and amounts, and ordinary Go code turns that into steps.
 
+There is also [a version for phones](phone/README.md): 75 KB instead of 94 MB, without a language model, and slightly more
+accurate. This one shows how to combine a language model with a network of your own.
+
 ## Run it
 
 ```shell
@@ -65,12 +68,12 @@ other texts.
 
 ## How it works
 
-1. **[text.go](text.go)** finds the instructions, and splits them into sentences and words.
+1. **[text.go](cooking/text.go)** finds the instructions, and splits them into sentences and words.
 2. **[language.go](language.go)** runs all-MiniLM-L6-v2 with `gonet/onnx`. It gives each word 384 numbers that depend on
    the words around it.
-3. **[labels.go](labels.go)** has the network. For each word, it sees these numbers, and the spelling of the word and of two
+3. **[network.go](network.go)** has the network. For each word, it sees these numbers, and the spelling of the word and of two
    neighbors on each side. It has one hidden layer with 128 nodes, and chooses one of 21 labels.
-4. **[steps.go](steps.go)** cuts sentences between two actions, for example at "then". It keeps together what belongs
+4. **[steps.go](cooking/steps.go)** cuts sentences between two actions, for example at "then". It keeps together what belongs
    together: "peel and chop the onions", "grease or line the tin", and "once the onions are soft, add the garlic".
 
 **No amount, time or temperature is invented,** because every step is a piece of the text. Only implied steps have a verb of

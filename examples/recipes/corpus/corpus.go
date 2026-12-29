@@ -1,36 +1,23 @@
-package main
+// Package corpus reads the English Recipe Flow Graph Corpus.
+package corpus
 
 import (
 	"archive/zip"
 	"bufio"
-	"context"
 	"errors"
 	"fmt"
 	"io"
 	"path"
 	"path/filepath"
 	"strings"
+
+	"recipes/cooking"
 )
 
-// recipe is a recipe from the corpus: sentences of labeled words.
-type recipe struct {
-	name      string
-	sentences [][]word
-}
-
-// word is one word, number or punctuation mark.
-type word struct {
-	text   string
-	label  string // from the corpus, or empty
-	vector []float64
-
-	from, to int // where it is in the text, if it does not come from the corpus
-}
-
-// readCorpus reads the recipes of the English Recipe Flow Graph Corpus. It does
+// Read reads the recipes of the corpus, which Download has put in folder. It does
 // not use the links between words yet, which are in other files.
-func readCorpus(folder string) ([]recipe, error) {
-	var recipes []recipe
+func Read(folder string) ([]cooking.Recipe, error) {
+	var recipes []cooking.Recipe
 	for _, name := range []string{"r-100.zip", "r-200.zip"} {
 		archive, err := zip.OpenReader(filepath.Join(folder, name))
 		if err != nil {
@@ -40,7 +27,7 @@ func readCorpus(folder string) ([]recipe, error) {
 			if path.Ext(f.Name) != ".list" {
 				continue
 			}
-			var r recipe
+			var r cooking.Recipe
 			content, err := f.Open()
 			if err == nil {
 				r, err = readList(content)
@@ -50,7 +37,7 @@ func readCorpus(folder string) ([]recipe, error) {
 				archive.Close()
 				return nil, fmt.Errorf("%s: %s: %w", name, f.Name, err)
 			}
-			r.name = strings.TrimSuffix(path.Base(f.Name), ".list")
+			r.Name = strings.TrimSuffix(path.Base(f.Name), ".list")
 			recipes = append(recipes, r)
 		}
 		if err := archive.Close(); err != nil {
@@ -62,8 +49,8 @@ func readCorpus(folder string) ([]recipe, error) {
 
 // readList reads a file of the corpus. A line has the numbers of the step, the
 // sentence and the character, then the word, its part of speech and its label.
-func readList(content io.Reader) (recipe, error) {
-	var r recipe
+func readList(content io.Reader) (cooking.Recipe, error) {
+	var r cooking.Recipe
 	last := ""
 	lines := bufio.NewScanner(content)
 	for lines.Scan() {
@@ -72,30 +59,21 @@ func readList(content io.Reader) (recipe, error) {
 			continue // two lines of the corpus have no word or no label
 		}
 		label := fields[5]
-		if _, ok := labelNumbers[label]; !ok {
-			return recipe{}, fmt.Errorf("unknown label %q", label)
+		if _, ok := cooking.LabelNumbers[label]; !ok {
+			return cooking.Recipe{}, fmt.Errorf("unknown label %q", label)
 		}
 		if sentence := fields[0] + " " + fields[1]; sentence != last {
-			r.sentences = append(r.sentences, nil)
+			r.Sentences = append(r.Sentences, nil)
 			last = sentence
 		}
-		s := &r.sentences[len(r.sentences)-1]
-		*s = append(*s, word{text: fields[3], label: label})
+		s := &r.Sentences[len(r.Sentences)-1]
+		*s = append(*s, cooking.Word{Text: fields[3], Label: label})
 	}
 	if err := lines.Err(); err != nil {
-		return recipe{}, err
+		return cooking.Recipe{}, err
 	}
-	if len(r.sentences) == 0 {
-		return recipe{}, errors.New("no words")
+	if len(r.Sentences) == 0 {
+		return cooking.Recipe{}, errors.New("no words")
 	}
 	return r, nil
-}
-
-func addVectors(ctx context.Context, recipes []recipe, vectors vectorizer) error {
-	for _, r := range recipes {
-		if err := vectors(ctx, r.sentences); err != nil {
-			return fmt.Errorf("%s: %w", r.name, err)
-		}
-	}
-	return nil
 }

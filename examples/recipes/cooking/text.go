@@ -1,4 +1,6 @@
-package main
+// Package cooking splits text into sentences and words, and turns labeled words
+// into steps.
+package cooking
 
 import (
 	"regexp"
@@ -19,12 +21,27 @@ var (
 	afterwards   = regexp.MustCompile(`(?i)^\W*(?:notes?|tips?|nutrition|ingredients)\W*$`)
 )
 
+// Recipe is a recipe from the corpus: sentences of labeled words.
+type Recipe struct {
+	Name      string
+	Sentences [][]Word
+}
+
+// Word is one word, number or punctuation mark.
+type Word struct {
+	Text   string
+	Label  string    // from the corpus, or empty
+	Vector []float64 // from a language model, or nil
+
+	from, to int // where it is in the text, if it does not come from the corpus
+}
+
 func isWordRune(r rune) bool { return unicode.IsLetter(r) || unicode.IsDigit(r) }
 
 // sentence is a part of the text of a recipe.
 type sentence struct {
 	text  string
-	words []word // with their places in text
+	words []Word // with their places in text
 }
 
 // sentences splits the instructions of a recipe. A line never continues the
@@ -44,7 +61,7 @@ func sentences(text string) []sentence {
 		}
 		line = strings.TrimSpace(line[len(marker.FindString(line)):])
 		start := 0
-		var words []word
+		var words []Word
 		depth := 0 // of brackets
 		end := func(to int) {
 			if text := strings.TrimSpace(line[start:to]); len(words) > 0 && strings.ContainsFunc(text, isWordRune) {
@@ -56,7 +73,7 @@ func sentences(text string) []sentence {
 			if len(words) == 0 {
 				start = place[0]
 			}
-			words = append(words, word{text: line[place[0]:place[1]], from: place[0] - start, to: place[1] - start})
+			words = append(words, Word{Text: line[place[0]:place[1]], from: place[0] - start, to: place[1] - start})
 			switch line[place[0]:place[1]] {
 			case "(":
 				depth++

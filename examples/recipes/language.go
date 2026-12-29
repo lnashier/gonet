@@ -2,16 +2,18 @@ package main
 
 import (
 	"context"
+	"fmt"
 	"path/filepath"
 	"strings"
 
 	"github.com/lnashier/gonet/onnx"
 	"github.com/lnashier/gonet/wordpiece"
+	"recipes/cooking"
 )
 
 // vectorizer sets the vector of each word: a list of numbers for its meaning in
 // the text around it.
-type vectorizer func(ctx context.Context, sentences [][]word) error
+type vectorizer func(ctx context.Context, sentences [][]cooking.Word) error
 
 // maxParts is how many word parts all-MiniLM-L6-v2 was trained to read.
 const maxParts = 256
@@ -28,10 +30,10 @@ func loadLanguage(folder string) (vectorizer, error) {
 	}
 
 	// read sets the vectors of words that are not too many for the model.
-	read := func(ctx context.Context, words []*word, counts []int) error {
+	read := func(ctx context.Context, words []*cooking.Word, counts []int) error {
 		texts := make([]string, len(words))
 		for i, w := range words {
-			texts[i] = w.text
+			texts[i] = w.Text
 		}
 		batch, err := tokenizer.Encode(maxParts, strings.Join(texts, " "))
 		if err != nil {
@@ -50,23 +52,23 @@ func loadLanguage(folder string) (vectorizer, error) {
 		states = states[size:] // without the marker at the start
 		for i, w := range words {
 			// The model has a vector for each part. Take their average.
-			w.vector = make([]float64, size)
+			w.Vector = make([]float64, size)
 			for j, v := range states[:counts[i]*size] {
-				w.vector[j%size] += float64(v) / float64(counts[i])
+				w.Vector[j%size] += float64(v) / float64(counts[i])
 			}
 			states = states[counts[i]*size:]
 		}
 		return nil
 	}
 
-	return func(ctx context.Context, sentences [][]word) error {
-		var words []*word
+	return func(ctx context.Context, sentences [][]cooking.Word) error {
+		var words []*cooking.Word
 		var counts []int
 		parts := 2 // the markers at the start and the end
 		for _, s := range sentences {
 			for i := range s {
 				w := &s[i]
-				batch, err := tokenizer.Encode(maxParts, w.text)
+				batch, err := tokenizer.Encode(maxParts, w.Text)
 				if err != nil {
 					return err
 				}
@@ -87,4 +89,13 @@ func loadLanguage(folder string) (vectorizer, error) {
 		}
 		return read(ctx, words, counts)
 	}, nil
+}
+
+func addVectors(ctx context.Context, recipes []cooking.Recipe, vectors vectorizer) error {
+	for _, r := range recipes {
+		if err := vectors(ctx, r.Sentences); err != nil {
+			return fmt.Errorf("%s: %w", r.Name, err)
+		}
+	}
+	return nil
 }
