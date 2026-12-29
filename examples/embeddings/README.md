@@ -61,20 +61,19 @@ December 27, 2026:
 **On servers,** we measured with the workflow "Compare with onnxruntime" on December 28, 2026. GitHub's servers are shared, so
 these times vary. Each cell has the milliseconds of gonet and of `onnxruntime`, and how many times as long gonet takes:
 
-| Model        | EPYC, 1 core    | EPYC, 4 cores   | Xeon, 1 core    | Xeon, 4 cores  | Neoverse, 1 core | Neoverse, 4 cores |
-|--------------|-----------------|-----------------|-----------------|----------------|------------------|-------------------|
-| `minilm`     | 41 / 35 (1.2)   | 26 / 19 (1.4)   | 26 / 18 (1.5)   | 21 / 11 (1.9)  | 71 / 67 (1.1)    | 28 / 18 (1.5)     |
-| `bge`        | 82 / 69 (1.2)   | 52 / 37 (1.4)   | 53 / 36 (1.5)   | 42 / 21 (2.0)  | 142 / 132 (1.1)  | 55 / 36 (1.5)     |
-| `distilbert` | 158 / 128 (1.2) | 92 / 66 (1.4)   | 100 / 68 (1.5)  | 61 / 35 (1.7)  | 262 / 240 (1.1)  | 88 / 63 (1.4)     |
-| `bert`       | 367 / 321 (1.1) | 195 / 161 (1.2) | 240 / 190 (1.3) | 136 / 88 (1.5) | 639 / 602 (1.1)  | 195 / 156 (1.3)   |
+| Model        | EPYC, 1 core    | EPYC, 4 cores   | Xeon, 1 core    | Xeon, 4 cores   | Neoverse, 1 core | Neoverse, 4 cores |
+|--------------|-----------------|-----------------|-----------------|-----------------|------------------|-------------------|
+| `minilm`     | 41 / 35 (1.2)   | 26 / 19 (1.4)   | 28 / 22 (1.3)   | 21 / 13 (1.7)   | 71 / 67 (1.1)    | 28 / 18 (1.5)     |
+| `bge`        | 82 / 69 (1.2)   | 52 / 37 (1.4)   | 58 / 45 (1.3)   | 42 / 25 (1.7)   | 142 / 132 (1.1)  | 55 / 36 (1.5)     |
+| `distilbert` | 158 / 128 (1.2) | 92 / 66 (1.4)   | 113 / 80 (1.4)  | 69 / 42 (1.6)   | 262 / 240 (1.1)  | 88 / 63 (1.4)     |
+| `bert`       | 367 / 321 (1.1) | 195 / 161 (1.2) | 272 / 209 (1.3) | 154 / 106 (1.4) | 639 / 602 (1.1)  | 195 / 156 (1.3)   |
 
 - **AMD EPYC 7763:** x86-64 with AVX2, the instructions for 8 numbers at once.
-- **Intel Xeon 6975P-C:** x86-64 with AVX-512, for 16 numbers at once. We measured it before our latest changes, which should
-  make gonet a bit faster there too.
+- **Intel Xeon 6973P-C:** x86-64 with AVX-512, for 16 numbers at once.
 - **Neoverse N2:** ARM64.
 
-On one core, gonet takes 1.1 to 1.2 times as long with AVX2 and on ARM64, and 1.3 to 1.5 times with AVX-512. On four cores,
-it takes 1.2 to 1.5 times as long, and up to twice as long with AVX-512.
+On one core, gonet takes 1.1 to 1.2 times as long with AVX2 and on ARM64, and 1.3 to 1.4 times with AVX-512. On four cores,
+it takes 1.2 to 1.5 times as long, and 1.4 to 1.7 times with AVX-512.
 
 A service with many requests uses all cores anyway. With 16 requests at once, eight cores handled 340 to 410 texts of 64
 word parts per second with all-MiniLM-L6-v2, against 120 one after the other.

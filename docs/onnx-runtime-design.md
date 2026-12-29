@@ -129,9 +129,10 @@ Each step is a separate change with its own tests.
 - **One core:** 0.96 to 1.11 times the time of `onnxruntime`, better than our goal of 1.3.
 - **Eight cores:** 1.7 to 2.5 times. Our goal was 2, which only bert-base-uncased meets.
 - **x86-64 with AVX2:** 1.1 to 1.2 times on one core of an AMD EPYC 7763, which meets our goal, and 1.2 to 1.4 times on four.
-- **x86-64 with AVX-512:** 1.3 to 1.5 times on one core of an Intel Xeon 6975P-C, which misses our goal, and 1.5 to 2 times on
-  four. Since then, we have halved the blocks for AVX-512, so that they fit into the first cache, and written vector loops for
-  normalizing, adding and the maximum in softmax. We have not measured these with AVX-512 yet.
+- **x86-64 with AVX-512:** 1.3 times on one core of an Intel Xeon 6973P-C, which meets our goal, except for DistilBERT with
+  1.4 times. On four cores, it is 1.4 to 1.7 times. We also tried smaller blocks, of 128 and 192 steps instead of 256, because
+  strips are wider with AVX-512. Matrices were not faster, and a network of the size of ResNet-50 took 101 ms with 128 steps
+  instead of 93.
 
 ## Decisions
 

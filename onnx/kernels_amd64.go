@@ -19,10 +19,6 @@ var tileRows, tileColumns = 6, 16
 
 const maxTileRows, maxTileColumns = 12, 32
 
-// blockDepth is smaller for AVX-512, whose strips are wider. A strip of b has 16
-// KB with both. The first cache has 32 KB or 48.
-var blockDepth = maxBlockDepth
-
 // partRows is how many rows multiplyPartVector computes, or 0 without it. Models
 // often have a multiple of 8 filters or columns, which leaves 4 or 8 rows.
 var partRows = 0
@@ -32,9 +28,9 @@ func init() { setWide(cpu.AVX512) }
 // setWide chooses between AVX-512 and AVX2. Weights that were prepared before
 // cannot be used any more.
 func setWide(wide bool) {
-	useWide, tileRows, tileColumns, partRows, blockDepth = wide, 6, 16, 0, maxBlockDepth
+	useWide, tileRows, tileColumns, partRows = wide, 6, 16, 0
 	if wide {
-		tileRows, tileColumns, partRows, blockDepth = maxTileRows, maxTileColumns, 8, maxBlockDepth/2
+		tileRows, tileColumns, partRows = maxTileRows, maxTileColumns, 8
 	}
 	rowOffsets, columnOffsets = lineOffsets(tileRows), lineOffsets(tileColumns)
 }

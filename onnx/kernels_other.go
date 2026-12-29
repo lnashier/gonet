@@ -8,8 +8,6 @@ const tileRows, tileColumns = 8, 12
 
 const maxTileRows, maxTileColumns = tileRows, tileColumns
 
-const blockDepth = maxBlockDepth
-
 // There is no faster way for tiles with few rows.
 const partRows = 0
 
