@@ -305,6 +305,11 @@ func preparations(before []Step, s sentence, c clause, found []phrase) []Step {
 			continue
 		}
 		verb := base[strings.ToLower(s.words[p.from-1].Text)]
+		if first := base[strings.ToLower(s.words[p.from].Text)]; first != "" && p.to-p.from > 1 {
+			// The network took "beaten eggs" as the name of a food.
+			verb = first
+			p.from++
+		}
 		if verb == "" {
 			continue
 		}

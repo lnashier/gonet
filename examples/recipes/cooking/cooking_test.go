@@ -104,6 +104,8 @@ func TestSteps(t *testing.T) {
 	}{
 		{[]string{"[Ac Fold] the [Ac sifted] [F flour] into the [Ac beaten] [F eggs], then [Ac bake] for [D 25 minutes]."},
 			[]string{"Sift the flour.", "Beat the eggs.", "Fold the sifted flour into the beaten eggs.", "Bake for 25 minutes."}},
+		// The whole phrase is labeled as a food.
+		{[]string{"[Ac Add] the [F beaten eggs] and the [F sifted]."}, []string{"Beat the eggs.", "Add the beaten eggs and the sifted."}},
 		// The recipe has the step already.
 		{[]string{"[Ac Sift] the [F flour].", "[Ac Add] the [Ac sifted] [F flour]."}, []string{"Sift the flour.", "Add the sifted flour."}},
 		// Actions that share what follows.

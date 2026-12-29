@@ -27,7 +27,7 @@ about 3 seconds on an Apple M1 Max, and about 1 GB of memory. The model is in `b
 | – tools                                            | 0.82                  | 0.84       |
 | – amounts                                          | 0.66                  | 0.69       |
 | – states of food, such as golden                   | 0.63                  | 0.67       |
-| Wrong steps, in the same 30 test recipes           | 7 of 363              | 7 of 362   |
+| Wrong steps, in the same 30 test recipes           | 7 of 363              | 7 of 363   |
 
 With this model, one more instruction ended up as a note instead of a step.
 
