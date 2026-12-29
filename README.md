@@ -111,8 +111,18 @@ func main() {
 ## Prepare your data
 
 Split your data into three parts: one to train on, one for validation while you choose settings, and one to test the
-final network. If your data has dates, put the oldest rows in training and the newest in the test part, because that is
-how the network will be used.
+final network.
+
+- **If your data has dates,** sort it, and put the oldest rows in training and the newest in the test part, because that is
+  how the network will be used.
+- **Otherwise,** `Split` shuffles your samples and cuts them, always in the same way for the same seed:
+
+  ```go
+  // 60% for training, 20% for validation and 20% for the test, with seed 1
+  training, validation, test, err := gonet.Split(customers, 0.2, 0.2, 1)
+  ```
+
+  Several rows about the same customer must stay together, so split the customers and not the rows.
 
 ### Records with categories and missing values
 
@@ -140,13 +150,19 @@ nn, err := gonet.New(gonet.Config{
 })
 ```
 
-Train with the encoded `inputs`, then predict with `nn.PredictRecord`, which encodes for you.
+Train with the encoded `inputs`, then predict with `nn.PredictRecord`, which encodes for you. `nn.PredictRecords` takes many
+records and uses all cores.
 
-- **Missing values** are `nil`, NaN, empty strings and columns that are not in the record. If a column has missing
+- **Values** can be strings, numbers, bools, your own types based on them, `json.Number`, and pointers to all of these.
+- **Codes** such as 8001 can be categories, also as numbers. Keep codes that can start with a zero as strings, because the
+  number 1234 is not the postal code "01234".
+- **Missing values** are `nil`, nil pointers, NaN, empty strings and columns that are not in the record. If a column has missing
   values in the training data, the network can learn what they mean. Otherwise a missing number counts as average, and a
   missing category as unknown.
 - **New categories** are accepted and count as unknown. Categories are compared exactly, so "us" and "US" are different.
-- **Rare categories:** set `MinCount` to treat categories below that count as unknown. This keeps the network small.
+- **Rare categories:** set `MinCount` to treat categories below that count as unknown. This keeps the network small. Each
+  category is one more input, and `encoder.Size()` tells how many there are. If it is surprisingly large, a column with
+  amounts may be marked as `Category`.
 
 ### Plain numbers
 
@@ -240,6 +256,8 @@ the truth:
 | Do the highest scores go to the right samples?        | `AveragePrecision` when they are rare, such as fraud; or `ROCAUC` |
 | How good are my yes/no decisions at a threshold?      | `NewBinaryConfusion`, then `Precision(1)` and `Recall(1)`        |
 | Which classes get mixed up?                           | `NewConfusion`, with `Argmax` for the predicted class            |
+| How far off are predicted numbers, such as prices?    | `MAE`, in the unit of the numbers                                |
+| How much better are they than the average?            | `R2`: 1 is perfect, and 0 is as good as the average              |
 
 ```go
 confusion, err := gonet.NewBinaryConfusion(isFraud, scores, 0.5)
@@ -407,7 +425,7 @@ times as long, small models the longest; see [the comparison](examples/photos/RE
   network while `Fit` trains it. To retrain without downtime, train `nn.Clone()` and then switch to it.
 - **Errors:** check them with `errors.Is` against `ErrConfig`, `ErrShape`, `ErrValue`, `ErrModel`, `ErrUnsupported` and
   `ErrDiverged`. `ErrShape` and `ErrValue` mean that the data is wrong, so a service can answer those with status 400.
-- **CPU:** `Fit`, `Evaluate`, `PredictBatch` and `Run` in package `onnx` use several cores when there is enough work, up to
+- **CPU:** `Fit`, `Evaluate`, `PredictBatch`, `PredictRecords` and `Run` in package `onnx` use several cores when there is enough work, up to
   `GOMAXPROCS`. `Predict` and `PredictRecord` use one.
 - **Vector instructions:** on ARM64, and on x86-64 with AVX2, the innermost loops are written in Go assembly; `onnx` also
   has some for AVX-512. This needs no cgo. In `gonet`, it does not change any result, and in `onnx` only by rounding.
@@ -431,6 +449,8 @@ The [fraud example](examples/fraud/README.md#score-a-transaction) has a small HT
 
 - [Fraud scoring](examples/fraud/README.md): trains on 170,000 real transactions, compares the results with
   scikit-learn, and serves the model over HTTP.
+- [Whom to call first](examples/bank/README.md): uses customer records with categories and missing values, and shows two
+  mistakes that make results look better than they are.
 - [Text search](examples/embeddings/README.md): finds texts by meaning with a language model, and compares four models with
   `onnxruntime`.
 - [Photo recognition](examples/photos/README.md): says what is in a photo with an image model, and compares six models with

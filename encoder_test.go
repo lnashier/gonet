@@ -7,6 +7,7 @@ import (
 	"errors"
 	"math"
 	"reflect"
+	"runtime"
 	"strings"
 	"testing"
 )
@@ -72,6 +73,126 @@ func TestEncodeNumberTypes(t *testing.T) {
 	}
 }
 
+type (
+	ownText  string
+	ownInt   int
+	ownUint  uint8
+	ownFloat float32
+	ownBool  bool
+)
+
+func TestEncodeOtherNumberTypes(t *testing.T) {
+	e := mustEncoder(t, []Column{{Name: "n", Type: Number}}, []Record{{"n": 0}, {"n": 2}, {}}) // mean 1, spread 1
+	for _, tt := range []struct {
+		value any
+		want  []float64
+	}{
+		{new(3), []float64{2, 0}},
+		{new(3.0), []float64{2, 0}},
+		{new(true), []float64{0, 0}},
+		{json.Number("3"), []float64{2, 0}},
+		{json.Number("0.3e1"), []float64{2, 0}},
+		{new(json.Number("3")), []float64{2, 0}},
+		{ownInt(3), []float64{2, 0}},
+		{ownUint(3), []float64{2, 0}},
+		{ownFloat(3), []float64{2, 0}},
+		{ownBool(true), []float64{0, 0}},
+		{ownBool(false), []float64{-1, 0}},
+		{(*int)(nil), []float64{0, 1}},
+		{(*float64)(nil), []float64{0, 1}},
+		{new(math.NaN()), []float64{0, 1}},
+		{new(""), []float64{0, 1}},
+		{ownText(""), []float64{0, 1}},
+		{json.Number(""), []float64{0, 1}},
+	} {
+		if got, err := e.Encode(Record{"n": tt.value}); err != nil || !near(got, tt.want) {
+			t.Errorf("%T %v: got %v, %v, want %v", tt.value, tt.value, got, err, tt.want)
+		}
+	}
+}
+
+func TestEncodeOtherCategoryTypes(t *testing.T) {
+	records := []Record{{"c": 8001}, {"c": "true"}, {"c": "x"}, {}}
+	e := mustEncoder(t, []Column{{Name: "c", Type: Category}}, records)
+	code, yes, text, missing := []float64{1, 0, 0, 0}, []float64{0, 1, 0, 0}, []float64{0, 0, 1, 0}, []float64{0, 0, 0, 1}
+	unknown := make([]float64, 4)
+	for _, tt := range []struct {
+		value any
+		want  []float64
+	}{
+		{"8001", code}, {8001, code}, {int16(8001), code}, {uint64(8001), code}, {8001.0, code}, {float32(8001), code},
+		{ownInt(8001), code}, {new(8001), code}, {new(8001.0), code}, {new("8001"), code},
+		{json.Number("8001"), code}, {json.Number("8001.0"), code}, {json.Number("8.001e3"), code},
+		{true, yes}, {ownBool(true), yes}, {new(true), yes},
+		{ownText("x"), text}, {new("x"), text}, {new(ownText("x")), text},
+		{(*string)(nil), missing}, {(*int)(nil), missing}, {new(""), missing}, {ownText(""), missing},
+		{json.Number(""), missing}, {math.NaN(), missing}, {new(math.NaN()), missing},
+		{"08001", unknown}, {-8001, unknown}, {false, unknown}, {uint64(math.MaxUint64), unknown}, {float64(1 << 53), unknown},
+	} {
+		if got, err := e.Encode(Record{"c": tt.value}); err != nil || !reflect.DeepEqual(got, tt.want) {
+			t.Errorf("%T %v: got %v, %v, want %v", tt.value, tt.value, got, err, tt.want)
+		}
+	}
+}
+
+// Go decodes numbers in JSON as float64, or json.Number with UseNumber.
+func TestCodesFromJSON(t *testing.T) {
+	e := mustEncoder(t, []Column{{Name: "zip", Type: Category}, {Name: "age", Type: Number}},
+		[]Record{{"zip": 8001, "age": 20}, {"zip": 9000, "age": 40}})
+	want, err := e.Encode(Record{"zip": 9000, "age": 40})
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, useNumber := range []bool{false, true} {
+		d := json.NewDecoder(strings.NewReader(`{"zip": 9000, "age": 40}`))
+		if useNumber {
+			d.UseNumber()
+		}
+		var r Record
+		if err := d.Decode(&r); err != nil {
+			t.Fatal(err)
+		}
+		if got, err := e.Encode(r); err != nil || !reflect.DeepEqual(got, want) {
+			t.Errorf("UseNumber %v: got %v, %v, want %v", useNumber, got, err, want)
+		}
+	}
+}
+
+func TestPredictRecords(t *testing.T) {
+	nn := mustNew(t, Config{Encoder: testEncoder(t), Layers: []Layer{{8, ReLU}, {2, Sigmoid}}, Seed: 1})
+	records := make([]Record, 3000) // enough for several cores
+	want := make([][]float64, len(records))
+	for i := range records {
+		records[i] = Record{"age": i % 90, "country": []string{"US", "DE", "FR", ""}[i%4], "member": i%3 == 0}
+		if i%5 == 0 {
+			delete(records[i], "age") // what the record before left behind must not count
+		}
+		var err error
+		if want[i], err = nn.PredictRecord(records[i]); err != nil {
+			t.Fatal(err)
+		}
+	}
+	for _, cores := range []int{1, 4} {
+		func() {
+			defer runtime.GOMAXPROCS(runtime.GOMAXPROCS(cores))
+			if got, err := nn.PredictRecords(records); err != nil || !reflect.DeepEqual(got, want) {
+				t.Errorf("%d cores: results differ from PredictRecord (err %v)", cores, err)
+			}
+		}()
+	}
+	if got, err := nn.PredictRecords(nil); err != nil || len(got) != 0 {
+		t.Errorf("no records: got %v, %v", got, err)
+	}
+	records[7], records[2000] = Record{"age": "x"}, Record{"agee": 1}
+	if got, err := nn.PredictRecords(records); !errors.Is(err, ErrValue) || !strings.Contains(err.Error(), "record 7:") || got != nil {
+		t.Errorf("got %v, want ErrValue for record 7", err)
+	}
+	plain := mustNew(t, Config{Inputs: 1, Layers: []Layer{{1, Linear}}})
+	if _, err := plain.PredictRecords(records); !errors.Is(err, ErrConfig) {
+		t.Errorf("without an encoder: got %v, want ErrConfig", err)
+	}
+}
+
 func TestMinCount(t *testing.T) {
 	records := []Record{{"c": "a"}, {"c": "b"}, {"c": "a"}, {"c": "c"}, {"c": "b"}}
 	e := mustEncoder(t, []Column{{Name: "c", Type: Category, MinCount: 2}}, records)
@@ -87,11 +208,22 @@ func TestEncodeRejectsInvalidRecords(t *testing.T) {
 		record Record
 		want   error
 	}{
-		"unknown column":  {Record{"agee": 1}, ErrShape},
-		"text for number": {Record{"age": "20"}, ErrValue},
-		"number for text": {Record{"country": 1}, ErrValue},
-		"list":            {Record{"country": []string{"US"}}, ErrValue},
-		"infinite":        {Record{"age": math.Inf(1)}, ErrValue},
+		"unknown column":        {Record{"agee": 1}, ErrShape},
+		"text for number":       {Record{"age": "20"}, ErrValue},
+		"fraction for text":     {Record{"country": 1.5}, ErrValue},
+		"float too large":       {Record{"country": 1e17}, ErrValue},
+		"float32 too large":     {Record{"country": float32(1 << 25)}, ErrValue},
+		"infinite for text":     {Record{"country": math.Inf(1)}, ErrValue},
+		"JSON fraction":         {Record{"country": json.Number("1.5")}, ErrValue},
+		"JSON text":             {Record{"country": json.Number("x")}, ErrValue},
+		"JSON number too large": {Record{"age": json.Number("1e400")}, ErrValue},
+		"own text for number":   {Record{"age": ownText("20")}, ErrValue},
+		"pointer to text":       {Record{"age": new("20")}, ErrValue},
+		"pointer to a pointer":  {Record{"age": new(new(1))}, ErrValue},
+		"address":               {Record{"age": uintptr(1)}, ErrValue},
+		"pointer to a list":     {Record{"country": &[]string{"US"}}, ErrValue},
+		"list":                  {Record{"country": []string{"US"}}, ErrValue},
+		"infinite":              {Record{"age": math.Inf(1)}, ErrValue},
 	} {
 		if got, err := e.Encode(tt.record); !errors.Is(err, tt.want) || got != nil {
 			t.Errorf("%s: got %v, %v, want %v", name, got, err, tt.want)

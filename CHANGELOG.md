@@ -6,6 +6,11 @@ This file lists the changes that matter to users of gonet. Until v1.0, a new min
 
 ### Added
 
+- `Encoder` accepts pointers, `json.Number` and your own types. Whole numbers and bools can be categories, so codes work
+  the same in Go and in JSON.
+- `Network.PredictRecords` predicts many records on all cores.
+- `Split` divides samples into parts for training, validation and testing.
+- `MAE` and `R2` measure predicted numbers.
 - Package `pixels` turns photos into the numbers that image models take, with the settings that come with a model. It
   changes sizes exactly as Pillow 13 does.
 - Package `onnx` runs 8-bit models. They need about a quarter of the memory. On ARM64 processors that can multiply bytes

@@ -94,6 +94,54 @@ func TestROCAUCCountsPairs(t *testing.T) {
 	}
 }
 
+func TestNumberMetrics(t *testing.T) {
+	// By hand: the misses are 0.5, 0.5, 0 and 1. The mean is 2.875, and the squared
+	// distances to it add up to 29.1875.
+	actual, predicted := []float64{3, -0.5, 2, 7}, []float64{2.5, 0, 2, 8}
+	if got, err := MAE(actual, predicted); err != nil || got != 0.5 {
+		t.Errorf("MAE = %v, %v, want 0.5", got, err)
+	}
+	for _, tt := range []struct {
+		name      string
+		predicted []float64
+		want      float64
+	}{
+		{"near", predicted, 1 - 1.5/29.1875},
+		{"perfect", actual, 1},
+		{"average", []float64{2.875, 2.875, 2.875, 2.875}, 0},
+		{"worse", []float64{-3, 0.5, -2, -7}, 1 - (36+1+16+196)/29.1875},
+	} {
+		if got, err := R2(actual, tt.predicted); err != nil || math.Abs(got-tt.want) > 1e-12 {
+			t.Errorf("%s: R2 = %v, %v, want %v", tt.name, got, err, tt.want)
+		}
+	}
+	// Numbers that differ little compared to their size.
+	if got, err := R2([]float64{1e9, 1e9 + 1, 1e9 + 2}, []float64{1e9, 1e9 + 1, 1e9 + 1}); err != nil || math.Abs(got-0.5) > 1e-9 {
+		t.Errorf("large numbers: R2 = %v, %v, want 0.5", got, err)
+	}
+	one, two := []float64{1}, []float64{1, 2}
+	for name, tt := range map[string]struct {
+		actual, predicted []float64
+		mae, r2           error
+	}{
+		"no numbers": {nil, nil, ErrShape, ErrShape},
+		"lengths":    {two, one, ErrShape, ErrShape},
+		"NaN":        {two, []float64{1, math.NaN()}, ErrValue, ErrValue},
+		"infinite":   {[]float64{1, math.Inf(1)}, two, ErrValue, ErrValue},
+		"one number": {one, one, nil, ErrValue},
+		"all equal":  {[]float64{0.1, 0.1, 0.1}, []float64{0.1, 0.2, 0.3}, nil, ErrValue},
+		"too large":  {[]float64{1e308, 0}, []float64{-1e308, 0}, ErrValue, ErrValue},
+		"too close":  {[]float64{0, 1e-300}, two, nil, ErrValue},
+	} {
+		if _, err := MAE(tt.actual, tt.predicted); !errors.Is(err, tt.mae) {
+			t.Errorf("%s: MAE: %v, want %v", name, err, tt.mae)
+		}
+		if _, err := R2(tt.actual, tt.predicted); !errors.Is(err, tt.r2) {
+			t.Errorf("%s: R2: %v, want %v", name, err, tt.r2)
+		}
+	}
+}
+
 func TestMetricsRejectInvalidData(t *testing.T) {
 	confusion := func(actual, predicted []int, classes int) error {
 		c, err := NewConfusion(actual, predicted, classes)

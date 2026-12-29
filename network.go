@@ -195,6 +195,41 @@ func (nn *Network) PredictRecord(r Record) ([]float64, error) {
 	return nn.Predict(input)
 }
 
+// PredictRecords returns the network's output for each record, using several CPU
+// cores if there is enough work. If any record is invalid, it returns an error
+// that says which one, and no outputs. It returns ErrConfig if the network has no
+// Encoder.
+func (nn *Network) PredictRecords(records []Record) ([][]float64, error) {
+	if nn.encoder == nil {
+		return nil, fmt.Errorf("gonet: %w: the network has no Encoder", ErrConfig)
+	}
+	outputs, errs := make([][]float64, len(records)), make([]error, len(records))
+	// Encoding a column takes about as long as computing 200 weights.
+	work := len(records) * (nn.countWeights() + 200*len(nn.encoder.columns))
+	cpu.Parallel(cores(len(records), work), len(records), func(from, to int) {
+		input := make([]float64, nn.encoder.size)
+		for i := from; i < to; i++ {
+			if errs[i] = nn.encoder.encodeTo(input, records[i]); errs[i] == nil {
+				outputs[i], errs[i] = nn.predict(input)
+			}
+		}
+	})
+	for i, err := range errs {
+		if err != nil {
+			return nil, fmt.Errorf("gonet: record %d: %w", i, err)
+		}
+	}
+	return outputs, nil
+}
+
+func (nn *Network) countWeights() int {
+	n := 0
+	for _, l := range nn.layers {
+		n += len(l.weights)
+	}
+	return n
+}
+
 // Encoder returns the network's encoder, or nil if it has none. Use it to encode
 // more training data for a network that was loaded from a file.
 func (nn *Network) Encoder() *Encoder { return nn.encoder }
@@ -209,11 +244,7 @@ func (nn *Network) PredictBatch(inputs [][]float64) ([][]float64, error) {
 		}
 	}
 	outputs, errs := make([][]float64, len(inputs)), make([]error, len(inputs))
-	weights := 0
-	for _, l := range nn.layers {
-		weights += len(l.weights)
-	}
-	cpu.Parallel(cores(len(inputs), len(inputs)*weights), len(inputs), func(from, to int) {
+	cpu.Parallel(cores(len(inputs), len(inputs)*nn.countWeights()), len(inputs), func(from, to int) {
 		for i := from; i < to; i++ {
 			outputs[i], errs[i] = nn.predict(inputs[i])
 		}

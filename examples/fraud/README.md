@@ -117,8 +117,8 @@ change `-address`.
 ## Limits
 
 - The data covers two days in 2013, so it says nothing about how fraud changes.
-- Its columns were anonymized by the authors. Real projects start with categories and missing values; see
-  [how gonet handles them](../../README.md#records-with-categories-and-missing-values).
+- Its columns were anonymized by the authors. Real projects start with categories and missing values, as in
+  [the bank example](../bank/README.md).
 - gonet's small gap to scikit-learn's network comes from the random starting weights. With the same kind of starting
   weights, both did equally well on the validation data.
 

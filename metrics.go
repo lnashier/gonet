@@ -3,6 +3,7 @@ package gonet
 import (
 	"cmp"
 	"fmt"
+	"math"
 	"slices"
 )
 
@@ -190,6 +191,68 @@ func checkScores(actual []bool, scores []float64) error {
 	for i, s := range scores {
 		if !finite(s) {
 			return fmt.Errorf("%w: score %d is %v", ErrValue, i, s)
+		}
+	}
+	return nil
+}
+
+// MAE returns the mean absolute error: how far the predicted numbers are from
+// the actual ones on average, in the same unit. For a network with several
+// outputs, call it for each one.
+func MAE(actual, predicted []float64) (float64, error) {
+	if err := checkNumbers(actual, predicted); err != nil {
+		return 0, fmt.Errorf("gonet: MAE: %w", err)
+	}
+	mean := 0.0
+	for i, a := range actual {
+		mean += (math.Abs(a-predicted[i]) - mean) / float64(i+1)
+	}
+	if !finite(mean) {
+		return 0, fmt.Errorf("gonet: MAE: %w: the values are too large", ErrValue)
+	}
+	return mean, nil
+}
+
+// R2 returns the share of the variation in the actual numbers that the
+// predicted ones explain. 1 is perfect, 0 is as good as always predicting the
+// average, and worse predictions are negative. For a network with several
+// outputs, call it for each one.
+//
+// It returns ErrValue if all actual numbers are the same, as the result is then
+// undefined.
+func R2(actual, predicted []float64) (float64, error) {
+	if err := checkNumbers(actual, predicted); err != nil {
+		return 0, fmt.Errorf("gonet: R2: %w", err)
+	}
+	if slices.Min(actual) == slices.Max(actual) {
+		return 0, fmt.Errorf("gonet: R2: %w: all actual numbers are the same", ErrValue)
+	}
+	// Welford's method, as in Standardize.
+	mean, variation, unexplained := 0.0, 0.0, 0.0
+	for i, a := range actual {
+		delta := a - mean
+		mean += delta / float64(i+1)
+		variation += delta * (a - mean)
+		miss := a - predicted[i]
+		unexplained += miss * miss
+	}
+	r2 := 1 - unexplained/variation
+	if !finite(r2) || !finite(variation) {
+		return 0, fmt.Errorf("gonet: R2: %w: the values are too large or too close together", ErrValue)
+	}
+	return r2, nil
+}
+
+func checkNumbers(actual, predicted []float64) error {
+	if len(actual) != len(predicted) {
+		return fmt.Errorf("%w: got %d actual but %d predicted numbers", ErrShape, len(actual), len(predicted))
+	}
+	if len(actual) == 0 {
+		return fmt.Errorf("%w: no numbers", ErrShape)
+	}
+	for i, a := range actual {
+		if !finite(a) || !finite(predicted[i]) {
+			return fmt.Errorf("%w: sample %d: actual is %v, predicted %v", ErrValue, i, a, predicted[i])
 		}
 	}
 	return nil

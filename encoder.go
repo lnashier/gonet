@@ -1,19 +1,28 @@
 package gonet
 
 import (
+	"encoding/json"
 	"errors"
 	"fmt"
 	"math"
+	"reflect"
 	"slices"
+	"strconv"
 	"unicode/utf8"
 )
 
 // Record is one sample before encoding, such as a decoded JSON object: a value
 // for each column, by name.
 //
-// A Number column takes any built-in integer or float type, or a bool, which
-// counts as 0 or 1. A Category column takes a string, compared exactly. A value
-// is missing if it is nil, NaN, an empty string or not in the record.
+// A Number column takes integers, floats, and bools, which count as 0 or 1. A
+// Category column takes strings, compared exactly. It also takes integers, bools
+// and floats that are whole numbers, and turns them into text: 8001, 8001.0 and
+// "8001" are the same category. Codes that can start with a zero, such as postal
+// codes, must be strings, because a number loses the zero.
+//
+// Both take json.Number, types that are based on the ones above, and pointers to
+// all of these. A value is missing if it is nil, a nil pointer, NaN, an empty
+// string or not in the record.
 type Record map[string]any
 
 // ColumnType is the kind of values in a column.
@@ -21,7 +30,7 @@ type ColumnType string
 
 const (
 	Number   ColumnType = "number"   // the size matters, such as an age
-	Category ColumnType = "category" // a name or a code, such as a country
+	Category ColumnType = "category" // a name or a code, such as a country; adds an input for each
 )
 
 // Column describes one value of each Record.
@@ -215,12 +224,88 @@ func (c *encodedColumn) read(r Record) (number float64, category string, missing
 		number, ok = toNumber(value)
 	}
 	if !ok {
-		return 0, "", false, fmt.Errorf("%w: column %q is a %T, which does not suit type %q", ErrValue, c.name, value, c.kind)
+		number, category, missing, err = c.convert(value)
+		if err != nil {
+			return 0, "", false, fmt.Errorf("%w: column %q %w", ErrValue, c.name, err)
+		}
 	}
 	if math.IsInf(number, 0) {
 		return 0, "", false, fmt.Errorf("%w: column %q is %v", ErrValue, c.name, number)
 	}
-	return number, category, math.IsNaN(number), nil
+	return number, category, missing || math.IsNaN(number), nil
+}
+
+// convert is read for the types that are less common: pointers, own types,
+// json.Number, and numbers as categories. The error continues a sentence about
+// the column.
+func (c *encodedColumn) convert(value any) (number float64, category string, missing bool, err error) {
+	v := reflect.ValueOf(value)
+	if v.Kind() == reflect.Pointer {
+		if v.IsNil() {
+			return 0, "", true, nil
+		}
+		v = v.Elem()
+	}
+	fromJSON := v.Type() == reflect.TypeFor[json.Number]()
+	if v.Kind() == reflect.String && v.Len() == 0 {
+		return 0, "", true, nil
+	}
+
+	if c.kind != Category {
+		switch {
+		case fromJSON:
+			if number, err = strconv.ParseFloat(v.String(), 64); err != nil {
+				return 0, "", false, fmt.Errorf("is %q, not a number that fits into a float64", v.String())
+			}
+			return number, "", false, nil
+		case v.CanInt():
+			return float64(v.Int()), "", false, nil
+		case v.CanUint() && v.Kind() != reflect.Uintptr:
+			return float64(v.Uint()), "", false, nil
+		case v.CanFloat():
+			return v.Float(), "", false, nil
+		case v.Kind() == reflect.Bool:
+			if v.Bool() {
+				number = 1
+			}
+			return number, "", false, nil
+		}
+		return 0, "", false, fmt.Errorf("is a %T, which does not suit type %q", value, c.kind)
+	}
+
+	whole := 1 << 53 // up to here, a float64 can hold every whole number
+	switch {
+	case fromJSON:
+		// Different texts can mean the same number, such as 8001 and 8001.0.
+		if n, err := strconv.ParseInt(v.String(), 10, 64); err == nil {
+			return 0, strconv.FormatInt(n, 10), false, nil
+		}
+		if number, err = strconv.ParseFloat(v.String(), 64); err != nil {
+			return 0, "", false, fmt.Errorf("is %q, not a number that fits into a float64", v.String())
+		}
+	case v.Kind() == reflect.String:
+		return 0, v.String(), false, nil
+	case v.CanInt():
+		return 0, strconv.FormatInt(v.Int(), 10), false, nil
+	case v.CanUint() && v.Kind() != reflect.Uintptr:
+		return 0, strconv.FormatUint(v.Uint(), 10), false, nil
+	case v.Kind() == reflect.Bool:
+		return 0, strconv.FormatBool(v.Bool()), false, nil
+	case v.CanFloat():
+		number = v.Float()
+		if v.Kind() == reflect.Float32 {
+			whole = 1 << 24
+		}
+	default:
+		return 0, "", false, fmt.Errorf("is a %T, which does not suit type %q", value, c.kind)
+	}
+	if math.IsNaN(number) {
+		return 0, "", true, nil
+	}
+	if number != math.Trunc(number) || math.Abs(number) > float64(whole) {
+		return 0, "", false, fmt.Errorf("is %v; as a category, a float must be a whole number up to %d", number, whole)
+	}
+	return 0, strconv.FormatInt(int64(number), 10), false, nil
 }
 
 func toNumber(value any) (float64, bool) {
@@ -285,11 +370,20 @@ func (e *Encoder) EncodeAll(records []Record) ([][]float64, error) {
 }
 
 func (e *Encoder) encode(r Record) ([]float64, error) {
-	if err := e.checkNames(r); err != nil {
+	input := make([]float64, e.size)
+	if err := e.encodeTo(input, r); err != nil {
 		return nil, err
 	}
-	input := make([]float64, e.size)
-	rest := input
+	return input, nil
+}
+
+// encodeTo writes the network input for a record to rest, which has e.size
+// values.
+func (e *Encoder) encodeTo(rest []float64, r Record) error {
+	if err := e.checkNames(r); err != nil {
+		return err
+	}
+	clear(rest)
 	for i := range e.columns {
 		c := &e.columns[i]
 		values := rest[:c.size()]
@@ -297,7 +391,7 @@ func (e *Encoder) encode(r Record) ([]float64, error) {
 
 		number, category, missing, err := c.read(r)
 		if err != nil {
-			return nil, err
+			return err
 		}
 		switch {
 		case missing:
@@ -311,11 +405,11 @@ func (e *Encoder) encode(r Record) ([]float64, error) {
 		default:
 			values[0] = (number - c.offset) / c.scale
 			if !finite(values[0]) {
-				return nil, fmt.Errorf("%w: column %q is %v, too large after scaling", ErrValue, c.name, number)
+				return fmt.Errorf("%w: column %q is %v, too large after scaling", ErrValue, c.name, number)
 			}
 		}
 	}
-	return input, nil
+	return nil
 }
 
 func (e *Encoder) checkNames(r Record) error {
